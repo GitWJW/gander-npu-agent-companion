@@ -52,7 +52,7 @@ The optional agent uses an explicitly configured OpenAI-compatible model endpoin
 
 ## Validation and roadmap
 
-The source baseline passed 132 Python and 54 JavaScript regression tests using deterministic fixtures (including the real OpenCode CLI against a local fixture API). This does not prove arbitrary external model quality, target-hardware compatibility or performance. See [baseline evidence](docs/BASELINE_VALIDATION.zh.md) and [roadmap](docs/ROADMAP.zh.md).
+The source baseline passed 132 Python and 54 JavaScript regression tests using deterministic fixtures (including the real OpenCode CLI against a local fixture API). This does not prove arbitrary external model quality, target-hardware compatibility or performance. See [baseline evidence](docs/BASELINE_VALIDATION.zh.md), [release candidate verification](docs/RELEASE_CANDIDATE_VALIDATION.zh.md) and [roadmap](docs/ROADMAP.zh.md).
 
 Upstream relationship: [RFC #8958](https://github.com/vllm-project/vllm-omni/issues/8958) and [draft #7346](https://github.com/vllm-project/vllm-omni/pull/7346). Generalizable fixes should be reproduced on current upstream and submitted as narrow PRs; model-specific integration remains pinned until the upstream contract is ready.
 
