@@ -1,0 +1,155 @@
+diff --git a/gander_runtime/gander_runtime/gateway.py b/gander_runtime/gander_runtime/gateway.py
+index 06fab13..feec451 100644
+--- a/gander_runtime/gander_runtime/gateway.py
++++ b/gander_runtime/gander_runtime/gateway.py
+@@ -2621,6 +2621,8 @@ class GanderGateway:
+         owner_id: str,
+         turn: TurnEnvelope,
+         ref: str | None = None,
++        expected_interaction_id: str | None = None,
++        expected_task_id: str | None = None,
+     ) -> TaskControlResult:
+         """Send the bound turn to a task's main or read-only fork lane.
+ 
+@@ -2630,11 +2632,12 @@ class GanderGateway:
+ 
+         if lane not in TASK_LANES:
+             raise ValueError(f"task lane must be one of {sorted(TASK_LANES)}")
++        if expected_interaction_id is not None and lane != "main":
++            raise ValueError("An exact clarification reply requires the main lane")
+         self._validate_bound_turn(owner_id, turn)
+         await self.start()
+-        request_id = stable_id(
+-            "task_send", turn.receipt_key, ref or "", lane
+-        )
++        binding = (expected_interaction_id or "", expected_task_id or "") if expected_interaction_id is not None else ()
++        request_id = stable_id("task_send", turn.receipt_key, ref or "", lane, *binding)
+         lock = self._owner_locks.setdefault(owner_id, asyncio.Lock())
+         async with lock:
+             self._prune_control_tasks(owner_id)
+@@ -2643,7 +2646,9 @@ class GanderGateway:
+                 return existing
+             self.ledger.put_turn(turn)
+             result = await self._apply_task_send(
+-                lane, owner_id, turn, ref, request_id
++                lane, owner_id, turn, ref, request_id,
++                expected_interaction_id=expected_interaction_id,
++                expected_task_id=expected_task_id,
+             )
+             return self.ledger.save_receipt(request_id, owner_id, result)
+ 
+@@ -2654,6 +2659,8 @@ class GanderGateway:
+         owner_id: str,
+         turn: TurnEnvelope,
+         ref: str | None = None,
++        expected_interaction_id: str | None = None,
++        expected_task_id: str | None = None,
+     ) -> TaskControlResult:
+         """Apply one discrete decision enforced by the runtime."""
+ 
+@@ -2662,11 +2669,12 @@ class GanderGateway:
+                 "task action must be one of "
+                 f"{sorted(TASK_RESOLVE_ACTIONS)}"
+             )
++        if expected_interaction_id is not None and action not in {"allow_once", "deny"}:
++            raise ValueError("An exact permission request requires allow_once or deny")
+         self._validate_bound_turn(owner_id, turn)
+         await self.start()
+-        request_id = stable_id(
+-            "task_resolve", turn.receipt_key, ref or "", action
+-        )
++        binding = (expected_interaction_id or "", expected_task_id or "") if expected_interaction_id is not None else ()
++        request_id = stable_id("task_resolve", turn.receipt_key, ref or "", action, *binding)
+         lock = self._owner_locks.setdefault(owner_id, asyncio.Lock())
+         async with lock:
+             self._prune_control_tasks(owner_id)
+@@ -2675,7 +2683,9 @@ class GanderGateway:
+                 return existing
+             self.ledger.put_turn(turn)
+             result = await self._apply_task_resolution(
+-                action, owner_id, turn, ref, request_id
++                action, owner_id, turn, ref, request_id,
++                expected_interaction_id=expected_interaction_id,
++                expected_task_id=expected_task_id,
+             )
+             return self.ledger.save_receipt(request_id, owner_id, result)
+ 
+@@ -2714,7 +2724,25 @@ class GanderGateway:
+         turn: TurnEnvelope,
+         ref: str | None,
+         request_id: str,
++        *,
++        expected_interaction_id: str | None = None,
++        expected_task_id: str | None = None,
+     ) -> TaskControlResult:
++        if expected_interaction_id is not None:
++            interaction = self.ledger.get_interaction(expected_interaction_id)
++            task = self.ledger.get_task(expected_task_id) if expected_task_id else None
++            if (interaction is None or task is None or task.terminal
++                    or task.owner_id != owner_id or interaction.owner_id != owner_id
++                    or interaction.task_id != task.task_id or interaction.state != "pending"
++                    or interaction.audience != "user" or interaction.kind not in {"question", "choice"}):
++                return TaskControlResult(
++                    request_id, "rejected", status="invalid_action",
++                    reason_key="no_pending_interaction",
++                )
++            return await self._control_reply(
++                owner_id, task.task_id, turn, request_id,
++                expected_interaction_id=expected_interaction_id,
++            )
+         active, recent = self._control_task_views(owner_id)
+         outcome = resolve_target("change", ref, active, recent)
+         if outcome.kind == "no_such_task":
+@@ -2931,6 +2959,9 @@ class GanderGateway:
+         turn: TurnEnvelope,
+         ref: str | None,
+         request_id: str,
++        *,
++        expected_interaction_id: str | None = None,
++        expected_task_id: str | None = None,
+     ) -> TaskControlResult:
+         active, recent = self._control_task_views(owner_id)
+         if action == "cancel":
+@@ -2992,15 +3023,23 @@ class GanderGateway:
+ 
+         task_id = outcome.task_id
+         assert task_id is not None
++        if expected_task_id is not None and task_id != expected_task_id:
++            return TaskControlResult(
++                request_id, "rejected", status="invalid_action",
++                reason_key="permission_not_pending",
++            )
+         permissions = [
+             item
+             for item in self.ledger.list_interactions(owner_id)
+             if item.state == "pending"
+             and item.task_id == task_id
+             and item.kind == "permission"
++            and (expected_interaction_id is None or (
++                item.interaction_id == expected_interaction_id and item.audience == "user"
++            ))
+         ]
+         if not permissions:
+-            if action == "deny" and owner_id in self._standing_allow:
++            if expected_interaction_id is None and action == "deny" and owner_id in self._standing_allow:
+                 self._standing_allow.discard(owner_id)
+                 return TaskControlResult(
+                     request_id,
+@@ -3332,11 +3371,17 @@ class GanderGateway:
+         turn: TurnEnvelope,
+         request_id: str,
+         decision: str | None = None,
++        *,
++        expected_interaction_id: str | None = None,
+     ) -> TaskControlResult:
+         pending = [
+             item
+             for item in self.ledger.list_interactions(owner_id)
+             if item.state == "pending" and item.task_id == task_id
++            and (expected_interaction_id is None or (
++                item.interaction_id == expected_interaction_id and item.audience == "user"
++                and item.kind in {"question", "choice"}
++            ))
+         ]
+         if not pending:
+             return TaskControlResult(

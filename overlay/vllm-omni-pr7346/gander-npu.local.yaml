@@ -1,0 +1,34 @@
+base_config: vllm_omni/deploy/gander.yaml
+# The PR revision's Ascend workers use the MRv1 data plane.
+model_runner: v1
+active_stream_window: 2
+duplex_session:
+  max_sessions: 2
+connectors:
+  connector_of_shared_memory:
+    extra:
+      enable_code2wav_encoder_graph: false
+      enable_hift_graph: false
+      enable_cfm_graph: false
+stages:
+  # Thinker and Talker share the first visible NPU.
+  - stage_id: 0
+    devices: "0"
+    max_num_seqs: 2
+  - stage_id: 1
+    devices: "0"
+    max_num_seqs: 2
+  - stage_id: 2
+    # Keep the waveform decoder on the second visible NPU.
+    devices: "1"
+    max_num_seqs: 2
+platforms:
+  npu:
+    model_runner: v1
+    stages:
+      - stage_id: 0
+        additional_config:
+          encoder_enable_npu_graph: false
+      - stage_id: 2
+        additional_config:
+          code2wav_enable_npu_graph: false

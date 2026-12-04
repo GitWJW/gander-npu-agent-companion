@@ -1,0 +1,9 @@
+<details class="panel bridge-controls"><summary>Brain controls · compatibility</summary>
+<p><label><input id="brainLiveMode" type="checkbox" checked> Live voice task mode</label></p>
+<textarea id="brainTask" rows="2" placeholder="Opening task when live mode is disabled"></textarea>
+<textarea id="brainUpdate" rows="2" placeholder="Additional instructions or answers to Brain questions"></textarea>
+<div class="command-grid"><button data-brain-action="main">追加要求</button><button data-brain-action="fork">侧问</button><button data-brain-action="cancel">取消任务</button><button data-brain-action="allow_once">允许一次</button><button data-brain-action="deny">拒绝</button></div>
+<button id="brainExport">Export events</button>
+<details><summary>Independent recording</summary><button id="brainVoiceStart">Record task</button><button id="brainVoiceStop" disabled>Submit recording</button><button id="brainVoiceCancel" disabled>Cancel recording</button></details>
+<pre id="brainResult"></pre>
+</details>

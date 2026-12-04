@@ -1,0 +1,5 @@
+# Preserve the exact pinned deployment payload and patch bytes.
+patches/** -text
+overlay/** -text
+requirements/** -text
+*.sh text eol=lf

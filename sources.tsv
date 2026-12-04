@@ -1,0 +1,5 @@
+code/vllm-031	https://github.com/vllm-project/vllm.git	db9527a46873454610df6dbedf79a36d6bf1a7f6	refs/tags/v0.31.0	-
+code/vllm-ascend-031	https://github.com/vllm-project/vllm-ascend.git	5e40bc723165bfc8d8b1ec245ce5908a45dfd9d2	refs/tags/v0.31.0rc1	vllm-ascend.patch
+code/vllm-omni-pr7346	https://github.com/vllm-project/vllm-omni.git	313b1a18872d743e7aa7687d9348f1ce32fb20c8	refs/pull/7346/head	vllm-omni.patch
+code/Omni-Interaction-Agent	https://github.com/Omni-Interaction-Gander/Omni-Interaction-Agent.git	847ad12f7c6d4d0f1768fcd5b89a9628576d5f24	HEAD	native-runtime.patch
+code/gander-web-custom/Omni-Interaction-Agent-web-custom	https://github.com/Omni-Interaction-Gander/Omni-Interaction-Agent.git	b3d8a3da245ade95f5e3ed7fae267fd20b593338	-	native-asr.patch

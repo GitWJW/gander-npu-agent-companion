@@ -1,0 +1,1087 @@
+diff --git a/examples/online_serving/realtime_web/README.md b/examples/online_serving/realtime_web/README.md
+index 96756db40..ed5c9da3c 100644
+--- a/examples/online_serving/realtime_web/README.md
++++ b/examples/online_serving/realtime_web/README.md
+@@ -7,6 +7,7 @@ This implements [RFC #7222](https://github.com/vllm-project/vllm-omni/issues/722
+ | Profile | Turn control | Camera | Playback acknowledgement |
+ | --- | --- | --- | --- |
+ | `minicpm-native` | Model-controlled listen/speak, continuous audio input | Frames accompany audio | Yes |
++| `gander-native` | Model-controlled listen/speak and interruption, continuous audio input | Camera or screen frames accompany audio | Yes |
+ | `qwen3-turn --manual` | Press **Send turn**; mic pauses while the reply plays | No | No |
+ | `qwen3-turn --vad` | Server detects trailing silence; speech interrupts replies | Sampled frames with each spoken turn | Yes |
+ | `aura-ptt` | Hold **Hold to talk**; release commits. Hold also stops local playback | Sticky frames with speech; vision-follow every 2 frames only while unlocked (locked from PTT release until text-final / listen) | Yes |
+@@ -36,6 +37,34 @@ For the single-H200 full-duplex MRv2 backend, serve with
+ It emits a shorter opening codec window while retaining the model's speech
+ units. Validate playback buffering and audio quality for your workload.
+ 
++## Gander on the local Ascend deployment
++
++From the workspace's vLLM-Omni worktree, use separate terminals for the model
++and the browser UI. Start the UI after the model health check succeeds.
++
++```bash
++./serve-gander-npu.sh
++curl -fsS http://127.0.0.1:8091/health
++python -m examples.online_serving.realtime_web --profile gander-native --host 127.0.0.1
++```
++
++Open `http://127.0.0.1:7862/`, click **Start session**, and allow microphone
++access. Speak naturally and leave the session open while the model answers.
++Use **Camera** or **Share screen** to send sampled frames with the audio.
++Sharing a screen requires a browser with screen capture support and sends
++video only. **End session** closes the connection and releases its slot.
++
++For a remote server, forward UI port 7862 over SSH and open the same loopback
++address on your browser machine. Each tab creates a separate model session.
++Compare session IDs under **Event log** and use headphones or separate devices
++to avoid passing the speaker output into the microphones.
++
++The Gander profile keeps the model's default system prompt unless you enter
++one. The conversation displays the model's streamed response text. The
++original Gander application's separate ASR and Brain are available in the
++[Gander Ascend console](../gander_brain/ASCEND_CONSOLE.md), launched with
++`./serve-gander-web.sh`.
++
+ ## AURA: push-to-talk duplex
+ 
+ AURA has no client VAD. Start the duplex serve, then the thin wrapper:
+@@ -222,7 +251,7 @@ This Qwen3 UI profile requires the server-VAD deployment above.
+ - `--public-realtime-url`: optional browser-visible WebSocket URL; otherwise the
+   static host proxies `/v1/realtime` on the same origin.
+ - `--host`, `--port`: UI bind address and port (default port 7862).
+-- `--ref-audio`: optional voice conditioning for MiniCPM; omit to use the
++- `--ref-audio`: optional voice conditioning for MiniCPM and Gander; omit to use the
+   model's default voice and codec prompt. Rejected for Qwen3 and AURA.
+ 
+ Microphone and camera access require `localhost` or HTTPS. For a remote backend,
+diff --git a/examples/online_serving/realtime_web/app/index.html b/examples/online_serving/realtime_web/app/index.html
+index d4662d5a1..fcfb3a495 100644
+--- a/examples/online_serving/realtime_web/app/index.html
++++ b/examples/online_serving/realtime_web/app/index.html
+@@ -25,6 +25,7 @@
+           <button id="pttButton" class="secondary" type="button" hidden disabled>Hold to talk</button>
+           <button id="muteButton" class="secondary" type="button" disabled>Mute</button>
+           <button id="cameraButton" class="secondary" type="button" disabled>Camera</button>
++          <button id="screenButton" class="secondary" type="button" hidden disabled>Share screen</button>
+           <video id="cameraPreview" muted playsinline style="display:none;width:96px;height:72px;border-radius:8px;object-fit:cover;background:#000"></video>
+         </div>
+         <div id="promptControls" style="display:flex;gap:8px;align-items:flex-start;margin-top:8px;width:100%">
+diff --git a/examples/online_serving/realtime_web/app/static/app.js b/examples/online_serving/realtime_web/app/static/app.js
+index 420617fe2..4173c2346 100644
+--- a/examples/online_serving/realtime_web/app/static/app.js
++++ b/examples/online_serving/realtime_web/app/static/app.js
+@@ -8,6 +8,7 @@
+   const pttButton = document.getElementById('pttButton');
+   const muteButton = document.getElementById('muteButton');
+   const cameraButton = document.getElementById('cameraButton');
++  const screenButton = document.getElementById('screenButton');
+   const cameraPreview = document.getElementById('cameraPreview');
+   const promptPreset = document.getElementById('promptPreset');
+   const systemPromptInput = document.getElementById('systemPrompt');
+@@ -38,6 +39,8 @@
+   document.getElementById('profileDescription').textContent = profile.description;
+   document.getElementById('policyLabel').textContent = profile.policy;
+   cameraButton.hidden = !profile.camera;
++  const canShareScreen = Boolean(profile.screenShare && navigator.mediaDevices?.getDisplayMedia);
++  if (screenButton) screenButton.hidden = !canShareScreen;
+   if (profile.cameraPreviewLarge) {
+     cameraPreview.classList.add('camera-preview-large');
+     // Inline, so a cached stylesheet cannot leave the 96×72 HTML default.
+@@ -90,6 +93,9 @@
+   let playbackRate = OUTPUT_RATE;
+   let pendingCapture = [];
+   let currentResponseId = null;
++  let currentResponseStartedAt = 0;
++  let candidateResponseId = null;
++  let candidateAt = 0;
+   let responseHasAudio = false;
+   let logCount = 0;
+   let liveUserTurn = null;
+@@ -199,6 +205,7 @@
+     const payload = event.event || event;
+     const responseId = responseIdOf(event);
+     if (responseId) fields.push(`response=${responseId}`);
++    if (event.session?.id) fields.push(`session=${event.session.id}`);
+     if (event.item_id) fields.push(`item=${event.item_id}`);
+     if (event.code) fields.push(`code=${event.code}`);
+     if (event.response && event.response.status) fields.push(`status=${event.response.status}`);
+@@ -454,8 +461,26 @@
+     appendLog('PTT up · commit');
+   }
+ 
+-  function beginAssistant(responseId) {
++  function restartAudioQueue() {
++    sessionGeneration += 1;
++    audioChain = Promise.resolve();
++    const queued = [...pendingEvents];
++    pendingEvents.clear();
++    for (const pending of queued) enqueueEvent(pending.event, pending.action, pending.source);
++  }
++
++  function beginAssistant(responseId, startedAt) {
++    if (profile.preferLatestReply && responseId && responseId === currentResponseId) return;
++    if (profile.preferLatestReply && responseId && currentResponseId && responseId !== currentResponseId) {
++      interruptedResponses.add(currentResponseId);
++      if (!responseComplete || !playbackComplete) profile.onLocalInterrupt?.(currentResponseId);
++      playbackNode?.port.postMessage({ type: 'clear', responseId: currentResponseId });
++      restartAudioQueue();
++      setPlayback('Idle');
++      finishTranscript('assistant');
++    }
+     currentResponseId = responseId || currentResponseId;
++    currentResponseStartedAt = Number.isFinite(startedAt) ? startedAt : Date.now();
+     responseHasAudio = false;
+     assistantActive = true;
+     responseComplete = false;
+@@ -498,8 +523,8 @@
+ 
+   function playbackDrained(message) {
+     const responseId = message.responseId || currentResponseId;
+-    if (currentResponseId && responseId !== currentResponseId) return;
+     if (profile.playbackAck) sendPlaybackAck(responseId, Number(message.playedMs) || 0);
++    if (currentResponseId && responseId !== currentResponseId) return;
+     setPlayback('Idle');
+     playbackComplete = true;
+     if (message.underrunMs > 0) appendLog(`playback underrun ${message.underrunMs} ms`);
+@@ -507,9 +532,20 @@
+     finishResponseIfReady();
+   }
+ 
++  document.getElementById('interruptReplyBtn')?.addEventListener('click', () => {
++    const responseId = currentResponseId;
++    if (!running || !responseId || socket?.readyState !== WebSocket.OPEN) return;
++    profile.onLocalInterrupt?.(responseId);
++    socket.send(JSON.stringify({ type: 'response.cancel', response_id: responseId }));
++    void handleEvent({ type: 'playback.interrupt_requested', response_id: responseId }, {
++      kind: 'interrupt', responseId,
++    });
++  });
++
+   async function handleAudioEvent(action) {
+     const responseId = action.responseId || currentResponseId || `turn-${turnCounter}`;
+     if (playbackSuppressed(responseId)) return;
++    if (profile.preferLatestReply && responseId !== currentResponseId) beginAssistant(responseId);
+     markBusy();
+     currentResponseId = responseId;
+     setModel('Speaking');
+@@ -579,25 +615,38 @@
+         setConnection('Connected', 'online');
+         if (!assistantActive) setModel(profile.waiting);
+         break;
++      case 'speech-candidate': {
++        // Acoustic evidence only permits a short, reversible pause. The
++        // native model alone decides whether to discard the current reply.
++        if (!currentResponseId || playbackComplete
++            || !Number.isFinite(event.speech_started_ms)
++            || currentResponseStartedAt > event.speech_started_ms) break;
++        const now = Date.now();
++        if (candidateResponseId === currentResponseId
++            && now - candidateAt < profile.candidateCooldownMs) break;
++        candidateResponseId = currentResponseId;
++        candidateAt = now;
++        playbackNode?.port.postMessage({
++          type: 'hold', responseId: currentResponseId, durationMs: profile.candidatePauseMs,
++        });
++        break;
++      }
+       case 'interrupt': {
+         if (responseId) interruptedResponses.add(responseId);
+-        // A late cancellation belongs to its own response, not the newer one
+-        // currently playing. Speech-start events interrupt the local playback.
+-        if (responseId && responseId !== currentResponseId) break;
++        // The server and speaker can be on different responses while PCM drains.
++        if (responseId && responseId !== currentResponseId) {
++          playbackNode?.port.postMessage({ type: 'clear', responseId });
++          break;
++        }
+         if (currentResponseId) interruptedResponses.add(currentResponseId);
+-        sessionGeneration += 1;
+-        audioChain = Promise.resolve();
+-        // Move queued events off the interrupted decode, preserving any newer
+-        // response already received. Its chunks must not be lost with the old one.
+-        const queued = [...pendingEvents];
+-        pendingEvents.clear();
+-        for (const pending of queued) enqueueEvent(pending.event, pending.action, pending.source);
++        // Preserve queued events for newer responses while dropping stale decodes.
++        restartAudioQueue();
+         clearTimeout(echoTimer);
+         echoTimer = null;
+         // Local playback completes immediately on interruption, including
+         // when the server already completed generation.
+         clearTimeout(turnTimeout);
+-        if (playbackNode) playbackNode.port.postMessage({ type: 'clear' });
++        if (playbackNode) playbackNode.port.postMessage({ type: 'clear', responseId });
+         responseComplete = true;
+         playbackComplete = true;
+         responseHasAudio = false;
+@@ -617,7 +666,7 @@
+       case 'begin':
+         if (profile.halfDuplex) armTurnTimeout();
+         if (echoTimer !== null) { clearTimeout(echoTimer); echoTimer = null; }
+-        beginAssistant(responseId);
++        beginAssistant(responseId, event.console_time_ms);
+         if (profile.visionFollowWhileSpeaking) visionTurnLocked = true;
+         break;
+       case 'audio':
+@@ -670,13 +719,28 @@
+     const currentPlaybackNode = playbackNode;
+     playbackNode.port.onmessage = (message) => {
+       if (playbackNode !== currentPlaybackNode) return;
+-      if (message.data.type === 'playback-started') setPlayback('Playing');
++      if (message.data.type === 'playback-started') {
++        if (message.data.responseId === currentResponseId && !interruptedResponses.has(currentResponseId)) {
++          setPlayback('Playing');
++          profile.onPlayback?.(message.data);
++        }
++      }
++      else if (message.data.type === 'playback-held' || message.data.type === 'playback-resumed') {
++        if (message.data.responseId === currentResponseId && !interruptedResponses.has(currentResponseId)) {
++          setPlayback(message.data.type === 'playback-held' ? 'Checking speech' : 'Playing');
++          profile.onPlayback?.(message.data);
++        }
++      }
+       else if (message.data.type === 'playback-stopped') {
+         // The old response may report after the next one has started. ACK its
+         // own cursor without changing the current response's UI state.
+         if (profile.playbackAck) sendPlaybackAck(message.data.responseId, Number(message.data.playedMs) || 0);
++        profile.onPlayback?.(message.data);
++      }
++      else if (message.data.type === 'playback-drained') {
++        if (message.data.responseId === currentResponseId) profile.onPlayback?.(message.data);
++        playbackDrained(message.data);
+       }
+-      else if (message.data.type === 'playback-drained') playbackDrained(message.data);
+       else if (message.data.type === 'playback-underrun') {
+         runtimeDetail.textContent = `Playback underrun ${message.data.underrunMs || 0} ms`;
+       }
+@@ -783,7 +847,7 @@
+         }
+         // Stop the speaker immediately, even while an old WAV is decoding.
+         // Ordinary completion still waits for its preceding audio chunks.
+-        if (action.kind === 'interrupt') {
++        if (action.kind === 'interrupt' || action.kind === 'speech-candidate' || (profile.preferLatestReply && action.kind === 'begin')) {
+           void handleEvent(event, action);
+           return;
+         }
+@@ -821,6 +885,8 @@
+       sessionGeneration += 1;
+       audioChain = Promise.resolve();
+       interruptedResponses.clear();
++      candidateResponseId = null;
++      candidateAt = 0;
+       pendingEvents.clear();
+       await openPlayback();
+       await openCapture();
+@@ -838,6 +904,7 @@
+       callButton.classList.add('is-active');
+       muteButton.disabled = false;
+       cameraButton.disabled = !profile.camera;
++      if (screenButton) screenButton.disabled = !canShareScreen;
+       sendTurnButton.disabled = !profile.clientCommit;
+       pttButton.disabled = !profile.pushToTalk;
+       setConnection('Connected', 'online');
+@@ -853,12 +920,36 @@
+     }
+   }
+ 
+-  async function startCamera() {
+-    if (!profile.camera || cameraStream) return;
+-    cameraStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+-    cameraPreview.srcObject = cameraStream;
++  async function startCamera(source) {
++    if (!running || !profile.camera || cameraStream) return;
++    const sharingScreen = source === 'screen';
++    const ownerSocket = socket;
++    const control = sharingScreen ? screenButton : cameraButton;
++    cameraButton.disabled = true;
++    if (screenButton) screenButton.disabled = true;
++    let stream;
++    try {
++      stream = sharingScreen
++        ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
++        : await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
++    } catch (error) {
++      if (running && socket === ownerSocket) stopCamera();
++      throw error;
++    }
++    if (!running || socket !== ownerSocket) {
++      for (const track of stream.getTracks()) track.stop();
++      if (running && !cameraStream) stopCamera();
++      return;
++    }
++    cameraStream = stream;
++    const [track] = stream.getVideoTracks();
++    track?.addEventListener('ended', () => {
++      if (cameraStream === stream) stopCamera();
++    }, { once: true });
++    cameraPreview.srcObject = stream;
+     cameraPreview.style.display = '';
+     await cameraPreview.play().catch(() => {});
++    if (cameraStream !== stream) return;
+     // JPEG quality 0.7; no client-side resize (server scale_resolution=448).
+     // Interval is per-profile: AURA 2 fps, MiniCPM/Qwen stay at 1 s.
+     const cameraIntervalMs = profile.cameraIntervalMs || 1000;
+@@ -882,9 +973,10 @@
+     // Do not make the first spoken turn race a one-second timer.
+     captureCameraFrame();
+     cameraTimer = window.setInterval(captureCameraFrame, cameraIntervalMs);
+-    cameraButton.textContent = 'Camera off';
+-    cameraButton.classList.add('is-active');
+-    appendLog(`camera on (${(1000 / cameraIntervalMs).toFixed(0)} fps omni frames)`);
++    control.textContent = sharingScreen ? 'Stop sharing' : 'Camera off';
++    control.classList.add('is-active');
++    control.disabled = false;
++    appendLog(`${source} on (${(1000 / cameraIntervalMs).toFixed(0)} fps omni frames)`);
+   }
+ 
+   function stopCamera() {
+@@ -900,16 +992,25 @@
+     cameraPreview.style.display = 'none';
+     cameraButton.textContent = 'Camera';
+     cameraButton.classList.remove('is-active');
++    cameraButton.disabled = !running || !profile.camera;
++    if (screenButton) {
++      screenButton.textContent = 'Share screen';
++      screenButton.classList.remove('is-active');
++      screenButton.disabled = !running || !canShareScreen;
++    }
+   }
+ 
+-  cameraButton.addEventListener('click', () => {
++  function toggleVideo(source) {
+     if (cameraStream) {
+       stopCamera();
+-      appendLog('camera off');
++      appendLog(`${source} off`);
+       return;
+     }
+-    startCamera().catch((error) => appendLog(`camera failed: ${error.message || error}`, true));
+-  });
++    startCamera(source).catch((error) => appendLog(`${source} failed: ${error.message || error}`, true));
++  }
++
++  cameraButton.addEventListener('click', () => toggleVideo('camera'));
++  screenButton?.addEventListener('click', () => toggleVideo('screen'));
+ 
+   function waitForSessionClosed(targetSocket, timeoutMs) {
+     if (!targetSocket || targetSocket.readyState !== WebSocket.OPEN) return Promise.resolve();
+diff --git a/examples/online_serving/realtime_web/app/static/playback_worklet.js b/examples/online_serving/realtime_web/app/static/playback_worklet.js
+index 30569beb6..19f43c87f 100644
+--- a/examples/online_serving/realtime_web/app/static/playback_worklet.js
++++ b/examples/online_serving/realtime_web/app/static/playback_worklet.js
+@@ -2,6 +2,7 @@ class FullDuplexPcmPlayback extends AudioWorkletProcessor {
+   constructor() {
+     super();
+     this.queue = [];
++    this.deferred = [];
+     this.offset = 0;
+     this.playedFrames = 0;
+     this.underrunFrames = 0;
+@@ -15,10 +16,33 @@ class FullDuplexPcmPlayback extends AudioWorkletProcessor {
+     this.rebuffering = false;
+     this.fadeFrames = Math.max(1, Math.round(sampleRate * 0.005));
+     this.fadeInFrames = 0;
++    this.holdFrames = 0;
++    this.holdFadeFrames = 0;
++    this.lastSample = 0;
+     this.port.onmessage = (event) => this.handleMessage(event.data || {});
+   }
+ 
+   handleMessage(message) {
++    if (message.responseId && this.activeResponseId && message.responseId !== this.activeResponseId) {
++      if (message.type === 'audio' || message.type === 'drain') this.deferred.push(message);
++      if (message.type === 'clear') {
++        this.deferred = this.deferred.filter((item) => item.responseId !== message.responseId);
++      }
++      return;
++    }
++    if (message.type === 'hold') {
++      // A VAD candidate must never discard or advance the playback cursor.
++      // Bound the pause on the audio thread, even if the main thread stalls.
++      if (message.responseId !== this.activeResponseId || !this.started
++          || !this.queue.length || this.holdFrames > 0) return;
++      const duration = Math.min(500, Math.max(0, Number(message.durationMs) || 0));
++      if (!duration) return;
++      this.holdFrames = Math.round(sampleRate * duration / 1000);
++      this.holdFadeFrames = this.fadeFrames;
++      this.port.postMessage({ type: 'playback-held', responseId: this.activeResponseId,
++        playedMs: Math.round(this.playedFrames * 1000 / sampleRate) });
++      return;
++    }
+     if (message.type === 'audio' && message.pcm) {
+       const wasEmpty = this.queue.length === 0;
+       if (!this.started && !this.activeResponseId) {
+@@ -45,6 +69,7 @@ class FullDuplexPcmPlayback extends AudioWorkletProcessor {
+       }
+       this.notifyIfDrained();
+     } else if (message.type === 'clear') {
++      if (!message.responseId) this.deferred = [];
+       if (this.activeResponseId) {
+         this.port.postMessage({
+           type: 'playback-stopped',
+@@ -63,9 +88,18 @@ class FullDuplexPcmPlayback extends AudioWorkletProcessor {
+       this.bufferWaitFrames = this.initialBufferFrames;
+       this.rebuffering = false;
+       this.fadeInFrames = 0;
++      this.holdFrames = this.holdFadeFrames = 0;
++      this.lastSample = 0;
++      this.resumeDeferred();
+     }
+   }
+ 
++  resumeDeferred() {
++    const pending = this.deferred;
++    this.deferred = [];
++    for (const message of pending) this.handleMessage(message);
++  }
++
+   bufferedFrames() {
+     return this.queue.reduce((total, pcm, index) => (
+       total + pcm.length - (index === 0 ? this.offset : 0)
+@@ -98,6 +132,9 @@ class FullDuplexPcmPlayback extends AudioWorkletProcessor {
+     this.bufferWaitFrames = this.initialBufferFrames;
+     this.rebuffering = false;
+     this.fadeInFrames = 0;
++    this.holdFrames = this.holdFadeFrames = 0;
++    this.lastSample = 0;
++    this.resumeDeferred();
+   }
+ 
+   reportUnderrun() {
+@@ -111,6 +148,19 @@ class FullDuplexPcmPlayback extends AudioWorkletProcessor {
+   process(_inputs, outputs) {
+     const output = outputs[0][0];
+     output.fill(0);
++    if (this.holdFrames > 0) {
++      for (let i = 0; i < output.length && this.holdFadeFrames > 0; i++) {
++        this.holdFadeFrames -= 1;
++        output[i] = this.lastSample * this.holdFadeFrames / this.fadeFrames;
++      }
++      this.holdFrames = Math.max(0, this.holdFrames - output.length);
++      if (!this.holdFrames) {
++        this.fadeInFrames = this.fadeFrames;
++        this.port.postMessage({ type: 'playback-resumed', responseId: this.activeResponseId,
++          playedMs: Math.round(this.playedFrames * 1000 / sampleRate) });
++      }
++      return true;
++    }
+     if (!this.started) {
+       if (this.rebuffering && !this.drain) {
+         this.underrunFrames += output.length;
+@@ -182,6 +232,7 @@ class FullDuplexPcmPlayback extends AudioWorkletProcessor {
+       this.bufferWaitFrames = this.initialBufferFrames;
+       this.fadeInFrames = 0;
+     }
++    this.lastSample = output[output.length - 1];
+     this.notifyIfDrained();
+     return true;
+   }
+diff --git a/examples/online_serving/realtime_web/app/static/profiles/minicpm_native.js b/examples/online_serving/realtime_web/app/static/profiles/minicpm_native.js
+index fff887dde..d6512d2cc 100644
+--- a/examples/online_serving/realtime_web/app/static/profiles/minicpm_native.js
++++ b/examples/online_serving/realtime_web/app/static/profiles/minicpm_native.js
+@@ -58,4 +58,36 @@
+     },
+     connectionHint: 'Check the MiniCPM duplex deployment and reference voice configuration.',
+   });
++  profiles['gander-native'] = () => {
++    const native = profiles['minicpm-native']();
++    return {
++      ...native,
++      title: 'Gander 实时对话',
++      eyebrow: '',
++      policy: '全双工 · 模型控制听说',
++      description: '开始会话后直接说话。Gander 回复时也可以继续说话。打开摄像头可同时传入画面。',
++      waiting: '正在聆听',
++      screenShare: true,
++      preferLatestReply: true,
++      candidatePauseMs: 420,
++      candidateCooldownMs: 2500,
++      onLocalInterrupt(responseId) {
++        root.BrainUI?.receive({ type: 'brain.reply_interrupted', response_id: responseId });
++      },
++      onPlayback(event) {
++        root.BrainUI?.receive(event);
++      },
++      mapEvent(event) {
++        if (event.type === 'brain.speech_candidate') return { kind: 'speech-candidate' };
++        if (event.type === 'brain.reply_interrupted') return { kind: 'interrupt', responseId: event.response_id };
++        return native.mapEvent(event);
++      },
++      cameraMaxDimension: 1280,
++      presets: { default: '' },
++      url(config, location) {
++        return native.url({ ...config, model: config.model || 'gander' }, location);
++      },
++      connectionHint: '请确认 Gander 模型服务已就绪，且当前有空闲会话名额。',
++    };
++  };
+ })(globalThis);
+diff --git a/examples/online_serving/realtime_web/server.py b/examples/online_serving/realtime_web/server.py
+index df4382f7c..92438e94a 100644
+--- a/examples/online_serving/realtime_web/server.py
++++ b/examples/online_serving/realtime_web/server.py
+@@ -24,6 +24,12 @@ from fastapi.staticfiles import StaticFiles
+ logger = logging.getLogger(__name__)
+ APP_DIR = Path(__file__).parent / "app"
+ STATIC_DIR = APP_DIR / "static"
++PROFILE_DEFAULTS = {
++    "minicpm-native": ("ws://127.0.0.1:8099", "openbmb/MiniCPM-o-4_5"),
++    "gander-native": ("ws://127.0.0.1:8091", "gander"),
++    "qwen3-turn": ("ws://127.0.0.1:8091", "Qwen/Qwen3-Omni-30B-A3B-Instruct"),
++    "aura-ptt": ("ws://127.0.0.1:8099", "aurateam/AURA"),
++}
+ 
+ 
+ def _join_ws_url(base: str, path: str, query: str) -> str:
+@@ -76,7 +82,7 @@ def build_app(
+     profile: str = "minicpm-native",
+     turn_mode: str = "manual",
+ ) -> FastAPI:
+-    if profile not in {"minicpm-native", "qwen3-turn", "aura-ptt"}:
++    if profile not in PROFILE_DEFAULTS:
+         raise ValueError(f"Unknown profile: {profile}")
+     if turn_mode not in {"manual", "vad"}:
+         raise ValueError(f"Unknown turn mode: {turn_mode}")
+@@ -84,12 +90,9 @@ def build_app(
+         raise ValueError("Qwen3 profile does not accept --ref-audio")
+     if profile == "aura-ptt" and ref_audio:
+         raise ValueError("AURA profile does not accept --ref-audio")
+-    native = profile == "minicpm-native"
+-    aura = profile == "aura-ptt"
+-    ws_backend = ws_backend or ("ws://127.0.0.1:8099" if native or aura else "ws://127.0.0.1:8091")
+-    model = model or (
+-        "openbmb/MiniCPM-o-4_5" if native else "aurateam/AURA" if aura else "Qwen/Qwen3-Omni-30B-A3B-Instruct"
+-    )
++    default_backend, default_model = PROFILE_DEFAULTS[profile]
++    ws_backend = ws_backend or default_backend
++    model = model or default_model
+     app = FastAPI(title="Omni Realtime Web UI")
+     index_path = APP_DIR / "index.html"
+     app_version_hash = hashlib.sha256()
+@@ -187,7 +190,7 @@ def main(default_profile: str = "minicpm-native") -> None:
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("--host", default="0.0.0.0")
+     parser.add_argument("--port", type=int, default=7862)
+-    parser.add_argument("--profile", choices=("minicpm-native", "qwen3-turn", "aura-ptt"), default=default_profile)
++    parser.add_argument("--profile", choices=PROFILE_DEFAULTS, default=default_profile)
+     parser.add_argument("--ws-backend", "--backend", dest="ws_backend")
+     mode = parser.add_mutually_exclusive_group()
+     mode.add_argument("--manual", dest="turn_mode", action="store_const", const="manual")
+@@ -206,14 +209,11 @@ def main(default_profile: str = "minicpm-native") -> None:
+         ),
+     )
+     args = parser.parse_args()
+-    native = args.profile == "minicpm-native"
+-    aura = args.profile == "aura-ptt"
+-    if not native and args.ref_audio:
+-        parser.error("--ref-audio is only supported by minicpm-native")
+-    args.model = args.model or (
+-        "openbmb/MiniCPM-o-4_5" if native else "aurateam/AURA" if aura else "Qwen/Qwen3-Omni-30B-A3B-Instruct"
+-    )
+-    args.ws_backend = args.ws_backend or ("ws://127.0.0.1:8099" if native or aura else "ws://127.0.0.1:8091")
++    if args.profile not in {"minicpm-native", "gander-native"} and args.ref_audio:
++        parser.error("--ref-audio is only supported by minicpm-native and gander-native")
++    default_backend, default_model = PROFILE_DEFAULTS[args.profile]
++    args.model = args.model or default_model
++    args.ws_backend = args.ws_backend or default_backend
+ 
+     logging.basicConfig(level=logging.INFO)
+     uvicorn.run(
+diff --git a/tests/examples/test_realtime_web_profiles.cjs b/tests/examples/test_realtime_web_profiles.cjs
+index ea642b4a3..2088a8e35 100644
+--- a/tests/examples/test_realtime_web_profiles.cjs
++++ b/tests/examples/test_realtime_web_profiles.cjs
+@@ -12,6 +12,30 @@ const profiles = context.OmniRealtimeProfiles;
+ const plain = (value) => JSON.parse(JSON.stringify(value));
+ const config = { model: 'Qwen/Qwen3-Omni-30B-A3B-Instruct', realtimePath: 'v1/realtime' };
+ 
++test('a delayed stop clears only the old PCM when the next response is already queued', () => {
++  const events = [];
++  let Processor;
++  vm.runInNewContext(fs.readFileSync(path.join(root, 'playback_worklet.js'), 'utf8'), {
++    sampleRate: 24000,
++    AudioWorkletProcessor: class { port = { postMessage: (message) => events.push(message) }; },
++    registerProcessor: (_name, implementation) => { Processor = implementation; },
++  });
++  const player = new Processor();
++  const oldPcm = new Int16Array(1024).fill(1000);
++  const nextPcm = new Int16Array(1024).fill(-1000);
++  player.handleMessage({ type: 'audio', responseId: 'old', pcm: oldPcm, initialBufferMs: 0 });
++  const output = new Float32Array(128);
++  player.process([], [[output]]);
++  player.handleMessage({ type: 'audio', responseId: 'new', pcm: nextPcm, initialBufferMs: 0 });
++  player.handleMessage({ type: 'clear', responseId: 'old' });
++  player.handleMessage({ type: 'clear', responseId: 'old' });
++  player.process([], [[output]]);
++  assert.equal(player.activeResponseId, 'new');
++  assert.ok(output.some((sample) => sample < 0));
++  assert.ok(output.every((sample) => sample <= 0));
++  assert.deepEqual(events.filter((event) => event.type === 'playback-stopped').map((event) => event.responseId), ['old']);
++});
++
+ test('MiniCPM keeps native flags, reference voice, camera, acknowledgements and no commits', () => {
+   const native = profiles['minicpm-native']();
+   const url = new URL(native.url({ ...config, model: 'MiniCPM' }, 'https://localhost/ui/'));
+@@ -28,6 +52,22 @@ test('MiniCPM keeps native flags, reference voice, camera, acknowledgements and
+   assert.equal(native.halfDuplex, false);
+ });
+ 
++test('Gander opens native duplex without overriding the model prompt', () => {
++  const gander = profiles['gander-native']();
++  const url = new URL(gander.url({}, 'http://localhost/'));
++  assert.equal(url.searchParams.get('model'), 'gander');
++  assert.equal(url.searchParams.get('duplex'), '1');
++  assert.equal(url.searchParams.get('autostart'), '0');
++  const [update] = gander.initialMessages({}, gander.presets.default);
++  assert.equal(update.session.instructions, undefined);
++  assert.equal(update.session.extra_body.auto_response, true);
++  assert.equal(gander.append('PCM', 'JPEG').video_frames[0], 'JPEG');
++  assert.equal(gander.screenShare, true);
++  assert.equal(gander.halfDuplex, false);
++  assert.equal(gander.mapEvent({ type: 'output_audio_buffer.cleared' }).kind, 'interrupt');
++  assert.equal(gander.ack('r1', 200).truncate, undefined);
++});
++
+ test('manual turns use standard Realtime events and keep one session', () => {
+   const manual = profiles['qwen3-turn'](config);
+   const [update] = plain(manual.initialMessages(config, 'help'));
+@@ -804,6 +844,22 @@ test('Qwen interruption rejects queued and late audio for the cancelled response
+   await app.ui.stopSession({ terminal: false });
+ });
+ 
++test('Gander starts the new response without waiting for the old audio to drain', async () => {
++  const app = await playingRealtime({}, 'gander-native');
++  receive(app, { type: 'response.created', response: { id: 'old' } });
++  receive(app, audioChunk('old'));
++  await app.ui.awaitQueue();
++  assert.equal(app.player.activeResponseId, 'old');
++  receive(app, { type: 'response.created', response: { id: 'new' } });
++  assertSilent(app.player);
++  receive(app, audioChunk('old'));
++  receive(app, audioChunk('new'));
++  await app.ui.awaitQueue();
++  assert.equal(app.player.activeResponseId, 'new');
++  assert.equal(app.player.bufferedFrames(), 24000);
++  await app.ui.stopSession({ terminal: false });
++});
++
+ test('late cancellation of an old Qwen response does not clear a newer response', async () => {
+   const app = await playingRealtime();
+   receive(app, { type: 'response.done', response: { id: 'old', status: 'cancelled' } });
+@@ -889,3 +945,78 @@ test('interrupting an old decode preserves a newer response already waiting in t
+   assert.equal(app.player.bufferedFrames(), 24000);
+   await app.ui.stopSession({ terminal: false });
+ });
++
++test('Gander candidate preserves old PCM until native model cancels, then switches immediately', async () => {
++  const app = await playingRealtime({}, 'gander-native');
++  const before = app.player.bufferedFrames();
++  const played = app.player.playedFrames;
++  const onset = Date.now() + 10;
++  receive(app, { type: 'brain.speech_started', turn_id: 'u2', speech_started_ms: onset });
++  assert.equal(app.player.holdFrames, 0, 'ordinary VAD is only a subtitle event');
++  receive(app, { type: 'brain.speech_candidate', turn_id: 'u2', speech_started_ms: onset });
++  assert.ok(app.player.holdFrames > 0);
++  renderPlayback(app.player);
++  assert.equal(app.player.bufferedFrames(), before);
++  assert.equal(app.player.playedFrames, played);
++  assert.equal(app.ui.microphoneUploadEnabled(), true);
++  receive(app, { type: 'output_audio_buffer.cleared', response_id: 'old' });
++  assertSilent(app.player);
++  receive(app, audioChunk('old'));
++  receive(app, { type: 'response.created', response: { id: 'new' }, console_time_ms: Date.now() + 100 });
++  receive(app, audioChunk('new'));
++  receive(app, { type: 'output_audio_buffer.cleared', response_id: 'old' });
++  await app.ui.awaitQueue();
++  assert.equal(app.player.activeResponseId, 'new');
++  assert.equal(app.player.bufferedFrames(), 24000);
++  assert.equal(app.player.holdFrames, 0);
++  receive(app, { type: 'brain.speech_candidate', turn_id: 'u3', speech_started_ms: onset });
++  assert.equal(app.player.holdFrames, 0, 'stale speech must not touch a new answer');
++  await app.ui.stopSession({ terminal: false });
++});
++
++test('Gander background voice or backchannel resumes the same reply without losing frames', async () => {
++  const app = await playingRealtime({}, 'gander-native');
++  const before = app.player.bufferedFrames();
++  const played = app.player.playedFrames;
++  const onset = Date.now() + 10;
++  receive(app, { type: 'brain.speech_candidate', turn_id: 'background', speech_started_ms: onset });
++  // A normal listen event and ASR transcript are not interruption decisions.
++  receive(app, { type: 'response.listen' });
++  receive(app, { type: 'brain.turn_final', turn_id: 'background', text: '嗯，对' });
++  await app.ui.awaitQueue();
++  for (let n = 0; n < 79; n++) renderPlayback(app.player);
++  assert.equal(app.player.holdFrames, 0);
++  assert.equal(app.player.bufferedFrames(), before);
++  assert.equal(app.player.playedFrames, played);
++  receive(app, { type: 'brain.speech_candidate', turn_id: 'another', speech_started_ms: onset + 1 });
++  assert.equal(app.player.holdFrames, 0, 'rapid repeated bystander audio must not stall playback');
++  assert.ok(renderPlayback(app.player).some(sample => sample !== 0));
++  assert.equal(app.player.playedFrames, played + 128);
++  assert.equal(app.sockets[0].sent.some(e => e.type === 'response.cancel'), false);
++  await app.ui.stopSession({ terminal: false });
++});
++
++test('Gander a completed generation can still be interrupted while its audio drains', async () => {
++  const app = await playingRealtime({}, 'gander-native');
++  receive(app, { type: 'response.done', response: { id: 'old', status: 'completed' } });
++  await app.ui.awaitQueue();
++  receive(app, { type: 'brain.speech_candidate', turn_id: 'u2', speech_started_ms: Date.now() + 10 });
++  assert.ok(app.player.holdFrames > 0);
++  receive(app, { type: 'output_audio_buffer.cleared', response_id: 'old' });
++  assertSilent(app.player);
++  await app.ui.stopSession({ terminal: false });
++});
++
++test('Gander ASR-confirmed interruption clears old playback before native cancellation', async () => {
++  const app = await playingRealtime({}, 'gander-native');
++  receive(app, { type: 'brain.reply_interrupted', response_id: 'old', reason: 'asr_directed_request' });
++  assertSilent(app.player);
++  receive(app, audioChunk('old'));
++  receive(app, { type: 'response.created', response: { id: 'new' } });
++  receive(app, audioChunk('new'));
++  receive(app, { type: 'response.done', response: { id: 'old', status: 'cancelled' } });
++  await app.ui.awaitQueue();
++  assert.equal(app.player.activeResponseId, 'new');
++  assert.ok(app.player.bufferedFrames() > 0);
++  await app.ui.stopSession({ terminal: false });
++});
+diff --git a/tests/model_executor/models/minicpmo_4_5/duplex/test_gander_tools.py b/tests/model_executor/models/minicpmo_4_5/duplex/test_gander_tools.py
+index b377228c7..68951733e 100644
+--- a/tests/model_executor/models/minicpmo_4_5/duplex/test_gander_tools.py
++++ b/tests/model_executor/models/minicpmo_4_5/duplex/test_gander_tools.py
+@@ -147,6 +147,36 @@ def test_control_prefill_preserves_audio_state():
+         helper._stage_control_embeddings(state, payload, epoch=0, seq=4)
+ 
+ 
++def test_native_media_control_places_tool_result_after_audio():
++    from vllm_omni.model_executor.models.minicpmo_4_5.duplex.stage0 import (
++        MiniCPMO45Stage0DuplexRuntime,
++        _MiniCPMO45Stage0SessionState,
++    )
++
++    helper = object.__new__(MiniCPMO45Stage0DuplexRuntime)
++    helper._embed_token = lambda token: torch.tensor([[float(token)]])
++    state = _MiniCPMO45Stage0SessionState(session_id="s")
++    state.audio_chunk_idx = 2
++    calls = []
++
++    def prefill(state, audio, **kwargs):
++        assert len(audio) == 16000 and not audio.any()
++        calls.append(kwargs)
++        state.audio_chunk_idx += 1
++        state.prepared_append_identity = (kwargs["epoch"], kwargs["seq"])
++        return {"success": True, "input_token_ids": [9, 11, 12, 13],
++                "inputs_embeds": torch.tensor([[9.], [11.], [12.], [13.]])}
++
++    helper._stage_prefill_embeddings_only = prefill
++    payload = {"token_ids": [30, 31], "context_version": 1, "gander_media_control": True}
++    result = helper._stage_control_embeddings(state, payload, epoch=0, seq=3)
++    assert result["input_token_ids"] == [9, 11, 12, 13, 30, 31]
++    assert result["inputs_embeds"].flatten().tolist() == [9, 11, 12, 13, 30, 31]
++    assert result["num_input_tokens"] == 6 and state.gander_context_version == 1
++    helper._stage_control_embeddings(state, payload, epoch=0, seq=3)
++    assert len(calls) == 1
++
++
+ def test_tool_grammar_allows_silent_json_then_closes():
+     names = [
+         "listen_token_id",
+@@ -423,3 +453,19 @@ def test_session_tool_choice_cannot_change_silently(monkeypatch, runtime, choice
+         plugin.runtime_config_for_update(config, runtime)
+     assert exc.value.code == "tool_choice_update_unsupported"
+     assert runtime["gander_tool_choice"] == choice
++
++
++def test_committed_worker_delivery_survives_conversation_cancel(runtime):
++    register(runtime)
++    event = {"kind": "runtime_event", "event_id": "worker-final", "epoch": 1,
++             "call_id": "c1", "output": {"type": "worker_delivery", "content": "finished"}}
++    with pytest.raises(ServingRuntimeConfigError, match="stale"):
++        gt.prepare_context_input(event, runtime, epoch=1)
++    receipt = {"kind": "tool_result", "event_id": "receipt", "epoch": 0,
++               "call_id": "c1", "output": {"status": "accepted"}}
++    updated, _ = gt.prepare_context_input(receipt, runtime, epoch=0)
++    updated, payload = gt.prepare_context_input(event, updated, epoch=1)
++    assert payload is not None and updated["gander_context_version"] == 2
++    assert gt.prepare_context_input(event, updated, epoch=1)[1] is None
++    with pytest.raises(ServingRuntimeConfigError, match="stale"):
++        gt.prepare_context_input({**receipt, "epoch": 1}, updated, epoch=1)
+diff --git a/tests/model_executor/stage_input_processors/test_minicpmo_4_5_omni.py b/tests/model_executor/stage_input_processors/test_minicpmo_4_5_omni.py
+index 8a0087647..e49d9e287 100644
+--- a/tests/model_executor/stage_input_processors/test_minicpmo_4_5_omni.py
++++ b/tests/model_executor/stage_input_processors/test_minicpmo_4_5_omni.py
+@@ -9,6 +9,7 @@ import torch
+ from vllm_omni.engine.duplex.intermediate import get_tts_handoff
+ from vllm_omni.model_executor.models.minicpmo_4_5.reference_audio import decode_reference_audio
+ from vllm_omni.model_executor.stage_input_processors.minicpmo_4_5_omni import (
++    _decode_gander_handoff_transcript,
+     _extract_first_audio_ref,
+     llm2tts,
+ )
+@@ -16,6 +17,24 @@ from vllm_omni.model_executor.stage_input_processors.minicpmo_4_5_omni import (
+ pytestmark = [pytest.mark.core_model, pytest.mark.cpu]
+ 
+ 
++def test_gander_transcript_keeps_utf8_character_across_speech_units() -> None:
++    token_bytes = {1: b"Python ", 2: b"\xe8\x84", 3: b"\x9a", 4: "本".encode(),
++                   5: b", Markdown ", 6: b"\xe6", 7: b"\x8a\xa5", 8: "告".encode()}
++    ctx = SimpleNamespace(
++        bridge_states={"duplex": {"epoch": 3, "model_turn_id": 7}},
++        source_token_decoder=lambda ids, **_: b"".join(token_bytes[i] for i in ids).decode("utf-8", errors="replace"),
++    )
++    def decode(ids, start=False):
++        return _decode_gander_handoff_transcript(ids, ctx, request_id="test", turn_start=start)
++    assert decode([1, 2], True) == "Python "
++    assert decode([3, 4, 5, 6]) == "脚本, Markdown "
++    assert decode([7, 8]) == "报告"
++    # A cancelled response cannot leak its partial character into a new one.
++    assert decode([2]) == ""
++    ctx.bridge_states["duplex"]["epoch"] = 4
++    assert decode([1, 4], True) == "Python 本"
++
++
+ def _output(
+     *,
+     prompt_ids: list[int],
+diff --git a/vllm_omni/core/sched/output.py b/vllm_omni/core/sched/output.py
+index 114875944..db4da33db 100644
+--- a/vllm_omni/core/sched/output.py
++++ b/vllm_omni/core/sched/output.py
+@@ -82,7 +82,7 @@ class OmniNewRequestData(NewRequestData):
+         )
+ 
+ 
+-@dataclass
++@dataclass(kw_only=True)
+ class OmniCachedRequestData(CachedRequestData):
+     """Cached request data for omni models with embeddings support.
+ 
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/duplex/plugin.py b/vllm_omni/model_executor/models/minicpmo_4_5/duplex/plugin.py
+index 43bdb840b..fddc2b1a5 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/duplex/plugin.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/duplex/plugin.py
+@@ -273,6 +273,8 @@ def build_duplex_data_plane_prompt(
+         ):
+             raise ValueError("Gander context append requires initialized session and bounded token ids")
+         token_budget = len(ids) + (1 if seq == 1 else 3)
++        if payload.get("gander_media_control"):
++            token_budget += _DUPLEX_CHUNK_SAMPLES // _DUPLEX_SAMPLES_PER_AUDIO_TOKEN
+         if seq == 1:
+             token_budget += duplex_first_append_context_reserve(runtime_config)
+     else:
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/duplex/stage0.py b/vllm_omni/model_executor/models/minicpmo_4_5/duplex/stage0.py
+index b101b4c18..7d937c2e2 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/duplex/stage0.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/duplex/stage0.py
+@@ -674,6 +674,26 @@ class MiniCPMO45Stage0DuplexRuntime:
+         expected_version = state.gander_context_version if wake or text_unit else state.gander_context_version + 1
+         if type(version) is not int or (not replay and version != expected_version):
+             raise ValueError("Gander context version is stale or skipped")
++        if payload.get("gander_media_control") is True:
++            # The released front-brain was trained with tool observations
++            # following microphone audio within one native unit. At a safe
++            # pause the bridge supplies one silent unit for the observation.
++            result = self._stage_prefill_embeddings_only(
++                state, np.zeros(16000, dtype=np.float32), epoch=epoch, seq=seq
++            )
++            if not result.get("success"):
++                return result
++            ids = list(result["input_token_ids"]) + token_ids
++            text_embeds = [self._as_2d_tensor(self._embed_token(token)) for token in token_ids]
++            embeds = torch.cat([result["inputs_embeds"], *text_embeds], dim=0)
++            state.gander_context_version = version
++            result.update(inputs_embeds=embeds, input_token_ids=ids, num_input_tokens=len(ids))
++            # Preserve idempotent prefill and exact replay metadata.
++            state.prepared_inputs_embeds = embeds
++            state.prepared_input_token_ids = ids
++            state.prepared_result = {k: v for k, v in result.items()
++                                     if k not in {"inputs_embeds", "input_token_ids"}}
++            return result
+         terminator = state.pending_terminator_token
+         if terminator is None:
+             terminator = self.chunk_eos_token_id
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/gander_tools.py b/vllm_omni/model_executor/models/minicpmo_4_5/gander_tools.py
+index c2459ba2c..9992ebd3a 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/gander_tools.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/gander_tools.py
+@@ -339,7 +339,14 @@ def prepare_context_input(item: dict, current: dict, *, epoch: int) -> tuple[dic
+         if not isinstance(call_id, str) or not call_id:
+             raise error("Context result/event requires call_id", "unknown_function_call")
+         call = runtime.get("gander_calls", {}).get(call_id)
+-        if call is None or call["epoch"] != epoch:
++        # A committed tool receipt represents an accepted Runtime task.
++        # Its asynchronous delivery survives a later conversational barge-in;
++        # uncommitted tool results remain fenced to their originating epoch.
++        committed_delivery = (
++            kind == "runtime_event" and call is not None
++            and call.get("result") is not None and call["epoch"] < epoch
++        )
++        if call is None or (call["epoch"] != epoch and not committed_delivery):
+             raise error("Unknown or stale call_id", "unknown_function_call")
+         if kind == "tool_result":
+             if call["result"] is not None:
+@@ -347,7 +354,14 @@ def prepare_context_input(item: dict, current: dict, *, epoch: int) -> tuple[dic
+             call["result"] = digest
+         if "output" not in item:
+             raise error("Context result/event requires output")
+-        observation = {"kind": kind, "call_id": call_id, "output": item["output"]}
++        # Match the original Gander front-brain format. Routing IDs and
++        # receipt kinds belong to the transport, outside the trained envelope.
++        observation = item["output"]
++        if isinstance(observation, str):
++            try:
++                observation = json.loads(observation)
++            except (ValueError, TypeError):
++                pass
+     elif kind == "task_slate":
+         version = item.get("version")
+         slate = item.get("slate")
+@@ -401,6 +415,7 @@ def prepare_context_input(item: dict, current: dict, *, epoch: int) -> tuple[dic
+     runtime["duplex_context_version"] = generation
+     return runtime, {
+         "gander_control": True,
++        "gander_media_control": kind in {"tool_result", "runtime_event"},
+         "force_listen": kind == "task_slate",
+         "token_ids": ids,
+         "context_version": generation,
+diff --git a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni_tts.py b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni_tts.py
+index d4b58621b..b0699ecc8 100644
+--- a/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni_tts.py
++++ b/vllm_omni/model_executor/models/minicpmo_4_5/minicpmo_4_5_omni_tts.py
+@@ -2100,7 +2100,8 @@ class MiniCPMO45OmniTTSForConditionalGeneration(nn.Module, SupportsPP):
+             or getattr(sampling_metadata, "no_penalties", False)
+         ):
+             return logits, sampling_metadata
+-        if isinstance(histories, torch.Tensor) and histories.device.type in ("cuda", "npu"):
++        # The Triton reduction exceeds the Ascend unified buffer on 910.
++        if isinstance(histories, torch.Tensor) and histories.device.type == "cuda":
+             from .codec_state import apply_window_penalty
+ 
+             logits = apply_window_penalty(
+diff --git a/vllm_omni/model_executor/stage_input_processors/minicpmo_4_5_omni.py b/vllm_omni/model_executor/stage_input_processors/minicpmo_4_5_omni.py
+index 0eeaaddbc..42b5af8bd 100644
+--- a/vllm_omni/model_executor/stage_input_processors/minicpmo_4_5_omni.py
++++ b/vllm_omni/model_executor/stage_input_processors/minicpmo_4_5_omni.py
+@@ -819,6 +819,50 @@ def _decode_native_duplex_token_ids(
+         return ""
+ 
+ 
++def _decode_gander_handoff_transcript(
++    token_ids: list[int],
++    streaming_context,
++    *,
++    request_id: str,
++    turn_start: bool,
++) -> str | None:
++    """Decode speech-unit tokens across UTF-8 boundaries within one model turn.
++
++    The Talker still receives exactly the original unit token/hidden-state
++    slice. Only transcript metadata waits for a complete character. A new
++    request, turn or cancellation epoch never inherits an incomplete suffix.
++    """
++    bridge_states = getattr(streaming_context, "bridge_states", None)
++    if not isinstance(bridge_states, dict):
++        return _decode_native_duplex_token_ids(token_ids, streaming_context, request_id=request_id)
++    duplex = bridge_states.get("duplex")
++    if not isinstance(duplex, dict):
++        duplex = {}
++    key = (request_id, duplex.get("epoch"), duplex.get("model_turn_id", duplex.get("turn_id")))
++    state = bridge_states.get("gander_transcript_decode")
++    if turn_start or not isinstance(state, dict) or state.get("key") != key:
++        state = {"key": key, "ids": [], "emitted": ""}
++        bridge_states["gander_transcript_decode"] = state
++    ids = [*state["ids"], *token_ids]
++    decoded = _decode_native_duplex_token_ids(ids, streaming_context, request_id=request_id)
++    if decoded is None:
++        return None
++    stable = decoded.rstrip("\ufffd")
++    previous = state["emitted"]
++    if not stable.startswith(previous):
++        # Non-prefix-stable decoders cannot revise text already sent on the
++        # wire. Start a fresh span instead of emitting cumulative duplicates.
++        ids = list(token_ids)
++        decoded = _decode_native_duplex_token_ids(ids, streaming_context, request_id=request_id)
++        if decoded is None:
++            return None
++        stable = decoded.rstrip("\ufffd")
++        previous = ""
++    state["ids"] = ids
++    state["emitted"] = stable
++    return stable[len(previous):]
++
++
+ def _native_duplex_segment_output_ids(
+     output_ids: list[int],
+     output_text: str,
+@@ -1358,11 +1402,15 @@ def llm2tts(
+                     )
+         handoff_ids = _coerce_token_id_list(tts_token_ids_slice) if tts_token_ids_slice is not None else None
+         if is_native_duplex_handoff and handoff_ids:
+-            handoff_text = _decode_native_duplex_token_ids(
+-                handoff_ids,
+-                _streaming_context,
+-                request_id=str(llm_output.request_id),
+-            )
++            if "gander_speech_tokens" in special_token_ids:
++                handoff_text = _decode_gander_handoff_transcript(
++                    handoff_ids, _streaming_context, request_id=str(llm_output.request_id),
++                    turn_start=native_turn_start,
++                )
++            else:
++                handoff_text = _decode_native_duplex_token_ids(
++                    handoff_ids, _streaming_context, request_id=str(llm_output.request_id),
++                )
+             if handoff_text is not None:
+                 # Match the released streaming_generate contract: transcript
+                 # text comes from total_ids_in_unit, the same slice that
+diff --git a/vllm_omni/platforms/npu/worker/npu_ar_model_runner.py b/vllm_omni/platforms/npu/worker/npu_ar_model_runner.py
+index 7cccd52b6..447a56ad8 100644
+--- a/vllm_omni/platforms/npu/worker/npu_ar_model_runner.py
++++ b/vllm_omni/platforms/npu/worker/npu_ar_model_runner.py
+@@ -41,7 +41,7 @@ from vllm_ascend.compilation.acl_graph import ACLGraphWrapper
+ # yapf: disable
+ from vllm_ascend.ops.rotary_embedding import update_cos_sin
+ from vllm_ascend.utils import enable_sp, global_stream
+-from vllm_ascend.worker.model_runner_v1 import graph_capture
++from vllm_ascend.worker.v1.model_runner import graph_capture
+ 
+ from vllm_omni.data_entry_keys import flatten_payload
+ from vllm_omni.distributed.omni_connectors.kv_transfer_manager import OmniKVTransferManager
+diff --git a/vllm_omni/platforms/npu/worker/npu_generation_model_runner.py b/vllm_omni/platforms/npu/worker/npu_generation_model_runner.py
+index 4dd5663ef..8ed13672e 100644
+--- a/vllm_omni/platforms/npu/worker/npu_generation_model_runner.py
++++ b/vllm_omni/platforms/npu/worker/npu_generation_model_runner.py
+@@ -32,7 +32,7 @@ from vllm_ascend.attention.attention_v1 import AscendAttentionState
+ from vllm_ascend.attention.utils import using_paged_attention
+ from vllm_ascend.ops.rotary_embedding import update_cos_sin
+ from vllm_ascend.utils import enable_sp, lmhead_tp_enable
+-from vllm_ascend.worker.model_runner_v1 import SEQ_LEN_WITH_MAX_PA_WORKSPACE
++from vllm_ascend.worker.v1.model_runner import SEQ_LEN_WITH_MAX_PA_WORKSPACE
+ 
+ from vllm_omni.outputs import OmniModelRunnerOutput
+ from vllm_omni.platforms.npu.worker.npu_ar_model_runner import ExecuteModelState, _ensure_tensor_values
+diff --git a/vllm_omni/platforms/npu/worker/npu_model_runner.py b/vllm_omni/platforms/npu/worker/npu_model_runner.py
+index a490950a5..00439fd9f 100644
+--- a/vllm_omni/platforms/npu/worker/npu_model_runner.py
++++ b/vllm_omni/platforms/npu/worker/npu_model_runner.py
+@@ -19,7 +19,7 @@ from vllm_ascend.attention.attention_v1 import AscendAttentionState
+ from vllm_ascend.attention.utils import using_paged_attention
+ from vllm_ascend.ops.rotary_embedding import update_cos_sin
+ from vllm_ascend.utils import enable_sp, lmhead_tp_enable
+-from vllm_ascend.worker.model_runner_v1 import SEQ_LEN_WITH_MAX_PA_WORKSPACE
++from vllm_ascend.worker.v1.model_runner import SEQ_LEN_WITH_MAX_PA_WORKSPACE
+ 
+ from vllm_omni.core.prefix_cache import stage_prefix_cache_config
+ from vllm_omni.model_executor.models.output_templates import OmniOutput
+@@ -33,7 +33,7 @@ logger = init_logger(__name__)
+ if is_310p():
+     from vllm_ascend._310p.model_runner_310p import NPUModelRunner310 as NPUModelRunner
+ else:
+-    from vllm_ascend.worker.model_runner_v1 import NPUModelRunner
++    from vllm_ascend.worker.v1.model_runner import NPUModelRunner
+ 
+ 
+ class OmniNPUModelRunner(NPUAuxOutputMixin, OmniGPUModelRunner, NPUModelRunner):

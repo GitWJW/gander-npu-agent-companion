@@ -1,0 +1,132 @@
+[hidden]{display:none!important}
+body[data-conversation-only] .brain-only{display:none!important}
+#interruptReplyBtn{width:100%;margin-bottom:12px}
+.bridge-controls{margin:8px 0;padding:12px;min-width:0}.bridge-controls textarea{width:100%;min-height:60px;background:#151e22;color:#dde6e9;border:1px solid #34454b;border-radius:6px;padding:8px}
+.brain-message.system{border-left:3px solid #caa862;background:#262821}.brain-message p{white-space:pre-wrap;overflow-wrap:anywhere}.brain-message-meta{color:#8eaaae;font-size:12px}
+.brain-task{border:1px solid #304449;border-radius:8px;padding:12px;margin-bottom:10px;overflow-wrap:anywhere}.brain-task p{font-size:12px;color:#a0b8bc}
+#brainEvents{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;max-height:260px;overflow:auto}#brainBackendStatus{display:block;color:#88ada4;font-size:12px}
+.workspace-entry{display:flex;align-items:center;gap:6px;padding:6px 0}.workspace-entry button{background:transparent;border:0;color:inherit;text-align:left;overflow-wrap:anywhere}.workspace-entry .entry-name{flex:1}.workspace-entry .entry-name:hover{color:#55c2a4}
+.preview-dialog{max-width:min(900px,90vw);width:90vw;background:#182228;color:#dde6e9;border:1px solid #34454b;border-radius:12px}.preview-dialog pre{white-space:pre-wrap;overflow:auto;max-height:65vh}.preview-dialog img{max-width:100%;max-height:65vh}
+.preview-dialog::backdrop{background:#0009}.history-messages p{white-space:pre-wrap;overflow-wrap:anywhere}.bridge-controls pre{white-space:pre-wrap;max-height:220px;overflow:auto}
+
+.brain-task .task-objective{margin-top:8px;color:#c7d6d1;line-height:1.45}
+.brain-task .task-progress{color:#88cdb5;margin-top:6px;line-height:1.4}
+.brain-task [data-status=running],.brain-task [data-status=completed]{color:#55c2a4}
+.brain-task [data-status=failed],.brain-task [data-status=waiting_permission]{color:#e4ad73}
+.task-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}
+.task-actions button{border:1px solid #40504d;background:#212b29;color:#d4e3de;border-radius:5px;padding:5px 9px;font-size:11px;cursor:pointer}
+.task-reply{width:100%;display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+.task-reply[hidden]{display:none}
+.task-reply p,.task-reply textarea{width:100%}
+.task-reply textarea{resize:vertical;min-height:42px;border:1px solid #40504d;border-radius:5px;background:#181f20;color:#e4efec;padding:7px;font:inherit;font-size:12px;box-sizing:border-box}
+.task-reply button{max-width:100%;overflow-wrap:anywhere}
+
+.inspector-section-heading .workspace-upload{width:auto;display:inline-flex;align-items:center;gap:5px;padding:0 8px;white-space:nowrap}
+.workspace-drop{border:1px dashed #405552;border-radius:7px;padding:10px 8px;margin-top:8px;color:#a1b9b2;text-align:center;font-size:12px;line-height:1.4;background:#192523}
+.workspace-drop[data-drag=true]{border-color:#55c2a4;background:#24433a;color:#c5f4e4}
+.workspace-drop[data-disabled=true]{opacity:.55}
+.upload-hint{font-size:10px;color:#8eaaa6;margin:6px 0;line-height:1.5}
+.upload-status{font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;max-height:112px;overflow:auto;color:#a1b9b2}
+.upload-status:empty{display:none}
+.upload-status[data-state=success]{color:#55c2a4}
+.upload-status[data-state=error]{color:#e4ad73}
+.brain-task .task-objective,.brain-task .task-progress{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.brain-task .task-objective:empty,.brain-task .task-progress:empty{display:none}
+.task-actions:has(button:not([hidden])){margin-top:8px}
+.task-actions:not(:has(button:not([hidden]))){display:none}
+
+/* Delivery layout: conversation first, tasks and files together, optional controls on demand. */
+.app-shell{grid-template-rows:60px minmax(0,1fr)}
+.topbar{padding:0 24px}
+.topbar-actions{min-width:0;display:flex;align-items:center;gap:16px}
+.connection-state{min-width:0;text-transform:none;font-weight:500;max-width:min(42vw,480px)}
+#status{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.settings-trigger{flex-shrink:0}
+.workspace{grid-template-columns:minmax(0,1fr) minmax(290px,340px);grid-template-rows:minmax(0,1fr);gap:14px;padding:16px}
+.panel{background:#141719;border-color:#2b3032;border-radius:10px}
+.panel-heading{min-height:56px;padding:13px 18px}
+.panel-heading h2{font-size:16px;font-weight:650;margin:0}
+.transcript{gap:16px;padding:24px clamp(18px,4vw,60px)}
+.brain-message{width:fit-content;max-width:min(90%,760px);padding:12px 16px;border-radius:12px;border:1px solid #343a3d;background:#1b2022}
+.brain-message.user{align-self:flex-end;background:#1c3430;border:1px solid #34514a}
+.brain-message.assistant{align-self:flex-start;border:1px solid #343a3d}
+.brain-message.system{align-self:center;max-width:90%;padding:7px 12px;border:0;border-radius:6px;background:transparent;color:#9ca9a4}
+.brain-message.system .message-meta{display:none}
+.brain-message.system .message-text{font-size:12px;color:#a2b2ac;text-align:center}
+.brain-message-meta{font-size:11px;color:#a2b1ac;font-weight:500;letter-spacing:0;text-transform:none}
+.brain-message .message-text{font-size:15px;line-height:1.65;margin:0}
+.empty-state strong{font-size:17px;font-weight:600;color:#c9d3cf}
+.empty-state small{font-size:12px;max-width:320px;color:#8e9d97}
+#brainConversation:empty::before{content:'Ready to talk';margin:auto;color:#91a29a;font-size:15px}
+.session-controls{display:flex;align-items:center;justify-content:space-between;gap:24px;border-top:1px solid #2b3032;padding:16px 22px;background:#171b1d}
+.mic-status{display:grid;gap:6px;min-width:120px;width:clamp(160px,27vw,320px)}
+.mic-caption{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;color:#a4b3ac}
+.mic-label{font-weight:600}
+#sessionTimer{font-size:11px;color:#a4b3ac}
+#waveform{width:100%;height:38px;margin:0;background:#111617;border-radius:6px}
+.session-controls .meter-row{margin:0;grid-template-columns:minmax(0,1fr) 54px}
+.session-actions{display:grid;gap:9px;justify-items:end;min-width:0}
+.session-buttons{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.session-buttons button{margin:0;min-height:42px;padding:0 16px;white-space:nowrap;border-radius:8px;font-size:13px}
+.session-buttons #startBtn{min-width:152px}
+.session-buttons #interruptReplyBtn{width:auto;margin:0}
+.session-buttons .stop-command{border:1px solid #6a4742;color:#f2b7ac;background:#392624}
+.session-caption{display:flex;align-items:center;gap:14px;font-size:11px;color:#96a4a0}
+.session-caption strong{font-weight:600;color:#b9d2c9}
+.work-panel{overflow:hidden;min-height:0}
+.work-panel>.panel-heading{flex-shrink:0}
+.work-panel .inspector-section{display:flex;flex-direction:column;min-height:0;padding:16px;margin:0;border-top:0}
+.work-panel .inspector-section-heading{flex-shrink:0;margin-bottom:4px}
+.work-panel .inspector-section-heading h3{font-size:13px;font-weight:650}
+.work-panel .brain-only{flex:0 1 auto;max-height:57%}
+.work-panel .workspace-section{border-top:1px solid #2b3032;flex:1 1 auto}
+.work-panel .task-list,.work-panel .workspace-files{max-height:none;min-height:0;overflow:auto;margin-top:8px;scrollbar-gutter:stable;flex:1}
+.work-panel .task-list{color:#91a29a;font-size:12px}
+#brainTaskList:empty::before{content:'No tasks yet.';color:#91a29a;font-size:12px}
+#taskCount{color:#9cb9ae;font-size:11px;line-height:22px;padding:0 8px;background:#25312e;border-radius:20px;white-space:nowrap}
+.work-panel .workspace-path{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:6px 0;color:#93a59f}
+.workspace-entry{min-height:35px;border-bottom:1px solid #262c2e;border-radius:5px;gap:7px;padding:5px 6px}
+.workspace-entry:hover{background:#202729}
+.workspace-entry .entry-name{text-overflow:ellipsis;white-space:nowrap;overflow:hidden;min-width:0;font-size:12px;cursor:pointer}
+.workspace-entry a{color:#9dbfb4;text-decoration:none;font-size:16px;padding:0 6px}
+.brain-task{padding:11px 12px;margin:0 0 8px;background:#191f20;border-color:#303c3a;border-radius:8px}
+.brain-task>strong{line-height:1.4;font-size:13px}
+.brain-task p{margin:6px 0 0;font-size:11px}
+.brain-task .task-objective{margin-top:5px;color:#a4b4ad;-webkit-line-clamp:2}
+.brain-task .task-progress{-webkit-line-clamp:2}
+.delivery-dialog{width:min(470px,calc(100vw - 28px));max-height:calc(100dvh - 36px);padding:0;color:#e1e9e5;background:#1b2224;border:1px solid #354340;border-radius:14px;box-shadow:0 18px 70px #0009;overflow:hidden}
+.delivery-dialog::backdrop{background:#080b0b9c;backdrop-filter:blur(3px)}
+.dialog-heading{display:flex;align-items:center;justify-content:space-between;padding:18px 20px;gap:14px;border-bottom:1px solid #343e3c}
+.dialog-heading h2{margin:0;font-size:17px;font-weight:650}
+.dialog-heading small{display:block;font-size:11px;color:#9badA6;margin-top:5px;overflow-wrap:anywhere}
+.dialog-body{padding:20px;max-height:calc(100dvh - 115px);overflow:auto}
+.upload-dialog .workspace-drop{display:grid;justify-items:center;gap:9px;padding:25px 18px;margin:0;border-radius:9px;font-size:13px}
+.workspace-drop strong{font-size:16px;color:#d5e5dd}
+.workspace-drop span{color:#a0b0a9;font-size:12px}
+.workspace-drop .primary-command{margin:6px 0 0;min-height:36px;padding:0 18px;border-radius:7px}
+.upload-dialog .upload-hint{margin:12px 0 0;text-align:center;font-size:11px}
+.upload-dialog .upload-status{margin-top:12px;font-size:12px;max-height:160px}
+.settings-body{display:grid;gap:14px}
+.settings-body h3{font-size:13px;margin:0;color:#c8d8d1;font-weight:650}
+.settings-body>label{font-size:13px}
+.settings-body .range-control,.settings-body .select-control{margin:0}
+.settings-body .service-statuses{margin:12px 0 0;padding:10px 0;border-top:0}
+.diagnostic-section{border-top:1px solid #343e3c;padding-top:16px}
+.diagnostic-section .signals-toggle{min-height:38px;padding:8px 0;border:0;font-size:12px}
+.diagnostic-section .signals-toggle .eyebrow{display:none}
+.diagnostic-section .signals-toggle strong{font-size:13px}
+.diagnostic-section .signal-list{padding:0}
+.diagnostic-section .event-section{margin:0;padding:10px 0 0;border-top:1px solid #343e3c}
+@media(max-width:900px){.workspace{grid-template-columns:minmax(0,1fr) minmax(245px,290px);gap:10px;padding:12px}.inspector-panel{grid-column:auto}.session-controls{gap:14px;padding:14px}.session-buttons button{padding:0 11px}.session-buttons #startBtn{min-width:118px}.transcript{padding:18px}.work-panel .inspector-section{padding:12px}}
+@media(max-width:680px){.app-shell{height:auto;min-height:100dvh;overflow:visible;grid-template-rows:56px auto}.topbar{padding:0 12px}.brand-copy small{display:none}.topbar-actions{gap:10px}.connection-state{max-width:32vw}.workspace{display:flex;flex-direction:column;overflow:visible;padding:9px;gap:10px}.transcript-panel{height:calc(100dvh - 74px);min-height:390px;flex-shrink:0}.work-panel{min-height:250px;max-height:540px}.work-panel .brain-only{max-height:220px}.work-panel .workspace-section{min-height:180px}.work-panel .workspace-files{max-height:260px}.session-controls{padding:12px;gap:10px}.mic-status{width:40%;min-width:94px}.session-actions{gap:6px}.session-buttons{gap:5px}.session-buttons button{font-size:12px;min-height:36px;padding:0 9px}.session-buttons #startBtn{min-width:0}.session-caption{gap:8px;font-size:10px}.transcript{padding:14px 12px;gap:12px}.brain-message{max-width:94%;padding:10px 12px}.brain-message .message-text{font-size:14px}.panel-heading{padding:12px 14px}.transcript-heading{align-items:center}}
+
+:root{font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif}
+
+/* Transient completion feedback is outside the timeline and never scrolls it. */
+.transcript-panel{position:relative}
+.task-notice{position:absolute;z-index:3;top:65px;left:50%;transform:translateX(-50%);max-width:calc(100% - 32px);padding:9px 16px;border-radius:22px;background:#254039;border:1px solid #487365;color:#c8ece0;box-shadow:0 4px 18px #0005;font-size:12px;text-align:center;pointer-events:none}
+.brain-message.system .permission-detail{margin:5px 0 0;text-align:left;color:#9fb8ae;font-size:12px;max-width:100%}
+.permission-detail summary{cursor:pointer;text-align:center}
+.permission-detail pre{margin:8px 0 0;padding:10px;border-radius:6px;background:#111719;white-space:pre-wrap;overflow-wrap:anywhere;max-height:230px;overflow:auto;font-size:11px;line-height:1.5;color:#c5d2cd}
+.brand-copy{min-width:0}
+#brainModeLabel{display:block;max-width:min(52vw,420px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

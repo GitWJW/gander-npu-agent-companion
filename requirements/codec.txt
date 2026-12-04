@@ -1,0 +1,5 @@
+HyperPyYAML==1.2.3
+pytest-asyncio==1.2.0
+pytest-mock==3.17.0
+ruamel.yaml==0.18.17
+ruamel.yaml.clib==0.2.15

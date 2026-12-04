@@ -1,0 +1,4 @@
+# Separate native ASR process; no extra GPU model is loaded by the bridge.
+-r requirements.txt
+numpy>=1.26,<2
+faster-whisper>=1.2,<2

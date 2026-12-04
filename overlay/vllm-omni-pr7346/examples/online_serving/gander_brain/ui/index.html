@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Gander</title>
+  <link rel="stylesheet" href="/console/app.css">
+<link rel="stylesheet" href="/console/adapter.css"></head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">G</span>
+        <span class="brand-copy">
+          <strong>Gander</strong>
+          <small id="brainModeLabel">Realtime Agent</small>
+        </span>
+      </div>
+      <div class="topbar-actions"><div class="connection-state" id="connectionState" data-state="idle">
+        <span class="state-dot" aria-hidden="true"></span>
+        <span id="status">Idle</span><span id="brainDialogueStatus" hidden></span>
+      </div>
+      <button id="openSettingsBtn" class="quiet-command settings-trigger" type="button" aria-haspopup="dialog">Settings</button></div>
+    </header>
+
+    <main class="workspace">
+      <section class="panel transcript-panel">
+        <div class="panel-heading transcript-heading">
+          <div>
+            <h2 title="现场语音字幕来自麦克风，可能包含旁人或重叠语音">Conversation</h2>
+          </div>
+          <div class="heading-actions">
+            <button
+              id="historyBtn"
+              class="quiet-command"
+              type="button"
+              data-help="查看保存在当前浏览器中的过往对话；记录不会同步到其他设备。"
+              disabled
+            >
+              History <span id="historyCount">0</span>
+            </button>
+            <button
+              id="clearBtn"
+              class="quiet-command"
+              type="button"
+              data-help="仅清空当前页面中的对话显示，不会清除模型上下文或历史归档。"
+            >Clear</button>
+          </div>
+        </div>
+
+        <div id="taskNotice" class="task-notice" role="status" aria-live="polite" hidden></div>
+        <div class="transcript" id="brainConversation" aria-live="polite">
+          <div class="empty-state" id="emptyState">
+            <span class="empty-line" aria-hidden="true"></span>
+            <strong>Ready for a session</strong>
+            <small>Start a session to talk with Gander or delegate a task.</small>
+          </div>
+        </div>
+
+
+        <footer class="session-controls" aria-label="Realtime session controls">
+          <div class="mic-status">
+            <div class="mic-caption"><span class="mic-label">Microphone</span><time id="sessionTimer">00:00</time></div>
+            <canvas id="waveform" width="440" height="56" aria-label="Live microphone waveform"></canvas>
+            <div class="meter-row"><div class="meter" aria-hidden="true"><span id="meter"></span></div><output id="inputLevel">-120 dB</output></div>
+          </div>
+          <div class="session-actions">
+            <div class="session-buttons">
+              <button id="startBtn" class="primary-command" type="button">Start session</button>
+              <button id="stopBtn" class="secondary-command stop-command" type="button" hidden disabled>End session</button>
+              <button id="interruptReplyBtn" class="secondary-command" type="button" hidden disabled>Interrupt</button>
+              <button id="resetBtn" type="button" hidden disabled>Reset view</button>
+            </div>
+            <div class="session-caption"><span>ASR <strong id="asrStatus" data-state="idle">Checking</strong></span><span>Audio <strong id="outputAudioState" title="Checking speech 表示暂时暂停播放，等待模型判断。">Ready</strong></span></div>
+          </div>
+        </footer>
+      </section>
+
+      <aside class="panel inspector-panel work-panel" aria-label="Agent workspace">
+        <div class="panel-heading"><h2>Workspace</h2></div>
+        <section class="inspector-section brain-only" aria-labelledby="tasksHeading">
+          <div class="inspector-section-heading">
+            <h3 id="tasksHeading">Tasks</h3>
+            <span id="taskCount" title="Active / total tasks">0 / 0</span>
+          </div>
+          <div id="brainTaskList" class="task-list" aria-live="polite">No tasks yet.</div>
+        </section>
+
+        <section class="inspector-section workspace-section" aria-labelledby="filesHeading">
+          <div class="inspector-section-heading">
+            <h3 id="filesHeading">Workspace files</h3>
+            <div class="workspace-actions">
+              <button id="uploadFilesBtn" class="quiet-command workspace-upload" type="button" aria-label="上传附件" title="上传附件" aria-haspopup="dialog" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 17v3h16v-3"/></svg> Upload
+              </button>
+              <button id="refreshFilesBtn" class="quiet-command" type="button" disabled>Refresh</button>
+            </div>
+          </div>
+          <div id="brainLocation" hidden></div><div id="workspacePath" class="workspace-path">/</div>
+          <div id="workspaceFiles" class="workspace-files">Loading files…</div>
+        </section>
+
+      </aside>
+    </main>
+  </div>
+  <dialog id="uploadDialog" class="delivery-dialog upload-dialog" aria-labelledby="uploadTitle">
+    <header class="dialog-heading"><div><h2 id="uploadTitle">Upload attachments</h2><small id="uploadDestination">Workspace /</small></div><button id="closeUploadBtn" class="quiet-command" type="button">Close</button></header>
+    <div class="dialog-body">
+      <input id="uploadFilesInput" type="file" multiple hidden>
+      <div id="workspaceDropZone" class="workspace-drop" aria-describedby="uploadHint">
+        <strong>Drop files here</strong><span>or select files from your device</span>
+        <button id="chooseFilesBtn" class="primary-command" type="button">Choose files</button>
+      </div>
+      <p id="uploadHint" class="upload-hint">多文件上传 · 单个文件 ≤ 20 MiB · 不覆盖同名文件</p>
+      <div id="uploadStatus" class="upload-status" role="status" aria-live="polite"></div>
+    </div>
+  </dialog>
+  <dialog id="settingsDialog" class="delivery-dialog settings-dialog" aria-labelledby="settingsTitle">
+    <header class="dialog-heading"><h2 id="settingsTitle">Settings</h2><button id="closeSettingsBtn" class="quiet-command" type="button">Close</button></header>
+    <div class="dialog-body settings-body">
+      <h3>Audio</h3>
+        <label><input id="gateEnabled" type="checkbox">Enable noise gate</label>
+        <label class="range-control" title="启用后过滤低电平音频；检测到较响声音后保留约 500 ms，避免截断弱音节">
+          <span>
+            <span>Noise gate</span>
+            <output id="gateValue">-46 dB</output>
+          </span>
+          <input id="gateSlider" type="range" min="-60" max="-24" step="1" value="-46">
+        </label>
+
+        <label class="select-control">
+          <span>ASR language</span>
+          <select id="languageSelect">
+            <option value="">Auto</option>
+            <option value="zh">Chinese</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+
+      <div class="diagnostic-section"><h3>Diagnostics</h3>
+        <div class="service-statuses">
+          <div class="brain-only"><span>Task runtime</span><strong id="deploymentOS">Auto</strong></div>
+          <div class="brain-only"><span>Brain</span><strong id="brainBackendStatus">未连接</strong></div>
+          <div><span>Transport</span><strong id="transportValue">--</strong></div>
+        </div>
+        <details class="signals-details">
+          <summary class="panel-heading signals-toggle">
+            <span>
+              <span class="eyebrow">Runtime</span>
+              <strong>Signals</strong>
+            </span>
+            <span class="signals-chevron" aria-hidden="true"></span>
+          </summary>
+          <dl class="signal-list">
+          <div><dt>Mic timeline</dt><dd id="micTimelineState">0.0 s</dd></div>
+          <div><dt>Model chunks</dt><dd id="chunkCount">0</dd></div>
+          <div><dt>Model lag</dt><dd id="modelLagState">0.0 s</dd></div>
+          <div><dt>Model state</dt><dd id="modelState">Idle</dd></div>
+          <div><dt>ASR turns</dt><dd id="asrTurnCount">0</dd></div>
+          <div><dt>KV context</dt><dd id="contextState">0 / 128</dd></div>
+          </dl>
+        </details>
+
+        <details id="brainDebug" class="event-section"><summary>Events</summary>
+          <div class="event-log" id="brainEvents" aria-live="polite"></div>
+        </details>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="historyDialog" class="history-dialog">
+    <div class="history-shell">
+      <header class="history-header">
+        <div>
+          <span class="eyebrow">Saved locally</span>
+          <h2>Past conversations</h2>
+        </div>
+        <button
+          id="closeHistoryBtn"
+          class="quiet-command"
+          type="button"
+          data-help="关闭历史窗口并返回实时对话，已保存的记录不会删除。"
+        >Close</button>
+      </header>
+      <div id="historyList" class="history-list"></div>
+      <footer class="history-footer">
+        <button
+          id="clearHistoryBtn"
+          class="quiet-command danger-command"
+          type="button"
+          data-help="永久删除当前浏览器保存的全部历史对话，不影响正在运行的模型会话。"
+        >
+          Clear history
+        </button>
+      </footer>
+    </div>
+  </dialog>
+
+  __BRIDGE_SHELL__
+  
+</body>
+</html>

@@ -1,0 +1,17 @@
+diff --git a/vllm_ascend/ops/layernorm.py b/vllm_ascend/ops/layernorm.py
+index cd7e754ee..e64cf8745 100644
+--- a/vllm_ascend/ops/layernorm.py
++++ b/vllm_ascend/ops/layernorm.py
+@@ -86,6 +86,12 @@ class AscendRMSNorm(RMSNorm):
+         import torch_npu
+ 
+         if residual is not None:
++            if self.bias is None:
++                # The CANN runtime does not always export the bias variant.
++                # Unbiased RMSNorm only needs the torch-npu operation.
++                x, _, residual = torch_npu.npu_add_rms_norm(x, residual, self.weight, self.variance_epsilon)
++                return x, residual
++
+             import vllm_ascend.vllm_ascend_C  # type: ignore[import-untyped]  # noqa: F401, PLC0415
+ 
+             enable_custom_op()

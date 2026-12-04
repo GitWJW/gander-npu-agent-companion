@@ -1,0 +1,26 @@
+<section style="background:#eef4ff;padding:20px;border-radius:14px;margin:16px 0">
+<style>
+.brain-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(250px,1fr);gap:16px;margin:16px 0}
+.brain-conversation{height:380px;overflow:auto;background:#fff;border:1px solid #dce5f4;border-radius:12px;padding:14px}
+.brain-message{padding:10px 14px;margin:10px 0;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f7fb}
+.brain-message.user{background:#e8f1ff;margin-left:28px}.brain-message.assistant{margin-right:28px}.brain-message.system{background:#fff5db;font-size:13px}
+.brain-message-meta{font-size:12px;color:#596a85}.brain-message p{margin:6px 0;line-height:1.6}
+.brain-task{padding:14px;border:1px solid #dce5f4;background:white;border-radius:10px;margin-bottom:10px;overflow-wrap:anywhere}
+.brain-task pre{white-space:pre-wrap;max-height:180px;overflow:auto;font:inherit}.brain-task p{color:#4c6381;font-size:13px}
+#brainTaskList{max-height:380px;overflow:auto}#brainDialogueStatus{font-weight:600}#brainBackendStatus{font-size:13px;color:#596a85}
+@media(max-width:760px){.brain-layout{grid-template-columns:1fr}.brain-conversation{height:300px}}
+</style>
+<h2>Gander Brain · 最小 Lean MVP</h2>
+<p>点击 Start session 后直接语音聊天。Gander 识别执行要求并调用任务工具，原生 ASR 绑定完整语音指令，Brain 执行后回注结果并播报。可以继续提出新任务、追加要求、侧问和取消。</p>
+<div><span id="brainDialogueStatus" role="status" aria-live="polite">等待 Start session</span> · <span id="brainBackendStatus">Brain 尚未连接</span> <button id="brainChatExport">导出完整对话</button></div>
+<div class="brain-layout"><div><h3>实时对话</h3><div id="brainConversation" class="brain-conversation" role="log" aria-label="用户和 Gander 的完整对话"></div></div><aside><h3>任务进度</h3><div id="brainTaskList" aria-live="polite"></div></aside></div>
+<p><label><input id="brainLiveMode" type="checkbox" checked>实时对话任务模式（需要 --asr-url；忽略下方开场任务文字）</label></p>
+<details><summary>兼容模式：独立录音任务</summary><p><button id="brainVoiceStart">录音发起 Brain 任务</button> <button id="brainVoiceStop" disabled>结束录音并执行</button> <button id="brainVoiceCancel" disabled>取消录音</button></p></details>
+<p id="brainVoiceStatus" aria-live="polite">语音任务需要配置原生 ASR 服务；麦克风需要 HTTPS 或 localhost。</p>
+<p><label>完整任务（会话开始前填写）<textarea id="brainTask" rows="3" style="width:100%">只读列出当前工作目录第一层的文件和文件夹，按名称排序，统计数量，不修改文件。请把实际结果告诉我。</textarea></label></p>
+<p id="brainLocation">尚未连接</p>
+<details><summary>最近一次 Brain 完整结果</summary><pre id="brainResult" style="white-space:pre-wrap;max-height:240px;overflow:auto">任务结果将在这里显示，同时回注给 Gander 语音播报。</pre></details>
+<textarea id="brainUpdate" rows="2" style="width:100%" placeholder="追加要求、侧问或回答 Brain 的澄清问题"></textarea>
+<div><button data-brain-action="main">追加要求 / 回答问题</button><button data-brain-action="fork">侧问</button><button data-brain-action="cancel">取消后台任务</button><button data-brain-action="allow_once">允许当前权限请求</button><button data-brain-action="deny">拒绝当前权限请求</button><button id="brainExport">导出 Brain 事件</button></div>
+<details id="brainDebug"><summary>诊断事件日志</summary><pre id="brainEvents" style="white-space:pre-wrap;max-height:350px;overflow:auto"></pre></details>
+</section>

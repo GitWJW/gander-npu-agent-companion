@@ -1,0 +1,105 @@
+diff --git a/minicpm_ft/mcpmft/infer/asr.py b/minicpm_ft/mcpmft/infer/asr.py
+index f4762e4..9250cb0 100644
+--- a/minicpm_ft/mcpmft/infer/asr.py
++++ b/minicpm_ft/mcpmft/infer/asr.py
+@@ -36,6 +36,8 @@ class AsrSettings:
+     compute_type: str = "float16"
+     sample_rate: int = 16000
+     beam_size: int = 3
++    cpu_threads: int = 4
++    workers: int = 1
+     vad_threshold: float = 0.6
+     min_frame_rms: float = 0.0035
+     min_peak: float = 0.01
+@@ -136,8 +138,8 @@ class FasterWhisperTranscriber:
+             device=settings.device,
+             device_index=settings.device_index,
+             compute_type=settings.compute_type,
+-            cpu_threads=4,
+-            num_workers=1,
++            cpu_threads=settings.cpu_threads,
++            num_workers=settings.workers,
+             local_files_only=True,
+         )
+ 
+@@ -149,6 +151,21 @@ class FasterWhisperTranscriber:
+         language: str | None,
+     ) -> dict[str, Any]:
+         audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
++        from faster_whisper.vad import VadOptions, get_speech_timestamps
++
++        vad_options = VadOptions(
++            threshold=self.settings.vad_threshold,
++            min_speech_duration_ms=self.settings.min_active_speech_ms,
++            min_silence_duration_ms=500,
++            speech_pad_ms=160,
++        )
++        if not get_speech_timestamps(audio, vad_options):
++            return {
++                "text": "",
++                "language": language,
++                "duration": round(len(audio) / self.settings.sample_rate, 3),
++                "discarded_reason": "no-speech",
++            }
+         segments_iter, info = self.model.transcribe(
+             audio,
+             language=language or None,
+@@ -158,12 +175,7 @@ class FasterWhisperTranscriber:
+             condition_on_previous_text=False,
+             word_timestamps=False,
+             vad_filter=True,
+-            vad_parameters={
+-                "threshold": self.settings.vad_threshold,
+-                "min_speech_duration_ms": self.settings.min_active_speech_ms,
+-                "min_silence_duration_ms": 500,
+-                "speech_pad_ms": 160,
+-            },
++            vad_parameters=vad_options,
+         )
+         offset = start_ms / 1000.0
+         segments = []
+@@ -234,7 +246,7 @@ def create_app(
+     transcriber: FasterWhisperTranscriber,
+ ) -> FastAPI:
+     app = FastAPI(title="MiniCPM-o ASR Sidecar", version="1.0.0")
+-    lock = asyncio.Lock()
++    slots = asyncio.Semaphore(settings.workers)
+ 
+     @app.get("/health")
+     async def health() -> JSONResponse:
+@@ -286,7 +298,7 @@ def create_app(
+                 )
+             )
+ 
+-        async with lock:
++        async with slots:
+             result = await asyncio.to_thread(
+                 transcriber.transcribe,
+                 pcm,
+@@ -327,6 +339,8 @@ def build_parser() -> argparse.ArgumentParser:
+     parser.add_argument("--device-index", type=int, default=0)
+     parser.add_argument("--compute-type", default="float16")
+     parser.add_argument("--beam-size", type=int, default=3)
++    parser.add_argument("--cpu-threads", type=int, default=4)
++    parser.add_argument("--workers", type=int, default=1)
+     parser.add_argument("--vad-threshold", type=float, default=0.6)
+     parser.add_argument("--min-frame-rms", type=float, default=0.0035)
+     parser.add_argument("--min-peak", type=float, default=0.01)
+@@ -339,6 +353,8 @@ def build_parser() -> argparse.ArgumentParser:
+ 
+ def main(argv: list[str] | None = None) -> None:
+     args = build_parser().parse_args(argv)
++    if args.cpu_threads < 1 or args.workers < 1:
++        raise SystemExit("--cpu-threads and --workers must be positive")
+     logging.basicConfig(
+         level=args.log_level.upper(),
+         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+@@ -351,6 +367,8 @@ def main(argv: list[str] | None = None) -> None:
+         device_index=args.device_index,
+         compute_type=args.compute_type,
+         beam_size=args.beam_size,
++        cpu_threads=args.cpu_threads,
++        workers=args.workers,
+         vad_threshold=args.vad_threshold,
+         min_frame_rms=args.min_frame_rms,
+         min_peak=args.min_peak,
