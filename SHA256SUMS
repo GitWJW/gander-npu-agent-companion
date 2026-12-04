@@ -1,5 +1,5 @@
 2ad94a7e4e598a812c678eb55a5333d7c3a06f99efa3bb65e7039442802d64cd  ./bootstrap.sh
-b915fd8e8876715b74e87031f6dacd712465b64846c40175c7afb6419014a1aa  ./deploy.env.example
+5f235f84c6e957207d526c91837d8f55c7f496667fe2e452f690dbae0fe34d42  ./deploy.env.example
 99b3749e9fcae69acf865fea72f40b3e73a2786d238a552f698a1e918af9e64d  ./install-deps.sh
 862263fa1f46c20f0d1e4dac5ffcc75abd55c08211b2c3864c5f8764b9d87793  ./overlay/vllm-omni-pr7346/examples/online_serving/gander_brain/.gitignore
 19f28687f9a0fafe2c97a27087b55172e17a452e5071166549344bbb72662c7a  ./overlay/vllm-omni-pr7346/examples/online_serving/gander_brain/ASCEND_CONSOLE.md

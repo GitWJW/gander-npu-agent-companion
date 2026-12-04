@@ -1,0 +1,54 @@
+name: Source checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: source-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-checks:
+    name: source-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout public companion source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Set up Node.js 24 for event fixtures
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Verify source manifest and syntax
+        run: |
+          sha256sum --quiet -c SHA256SUMS
+          find scripts overlay -type f -name '*.sh' -print0 | xargs -0 -r -n1 bash -n
+          bash -n bootstrap.sh
+          bash -n install-deps.sh
+          python3 - <<'PY'
+          import ast
+          from pathlib import Path
+          import tokenize
+          files = sorted(Path("overlay").rglob("*.py"))
+          for path in files:
+              with tokenize.open(path) as source:
+                  ast.parse(source.read(), filename=str(path))
+          print(f"Checked {len(files)} Python files")
+          PY
+      - name: Reconstruct pinned upstream source and apply patches
+        run: ./bootstrap.sh
+      - name: Run realtime frontend event regressions
+        working-directory: code/vllm-omni-pr7346
+        run: |
+          node --test examples/online_serving/gander_brain/test_*.cjs tests/examples/test_realtime_web_profiles.cjs
+      - name: Explain hardware coverage
+        run: |
+          echo "This CPU-only workflow checks source reconstruction and event fixtures. NPU inference, ASR and full Python integration tests require the documented target image." >> "$GITHUB_STEP_SUMMARY"

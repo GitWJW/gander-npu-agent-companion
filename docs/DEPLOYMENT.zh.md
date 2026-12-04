@@ -42,7 +42,7 @@
 mkdir -p /opt/gander /data/models
 # 将已审核的参考工程 clone 到 /opt/gander；模型可提前下载到 /data/models
 cd /opt/gander
-git clone https://github.com/YOUR_ACCOUNT/gander-npu-agent-companion.git
+git clone https://github.com/GitWJW/gander-npu-agent-companion.git
 export IMAGE=quay.io/ascend/vllm-omni:v0.34.0
 docker run -dit --name gander-validation --network host --shm-size=16g \
   --device /dev/davinci0 --device /dev/davinci1 \
@@ -122,7 +122,7 @@ export GANDER_OPENCODE_MODEL='qwen3.6-35b-a3b'
 export GANDER_OPENCODE_CONTEXT_TOKENS=32768
 export GANDER_OPENCODE_OUTPUT_TOKENS=8192
 export GANDER_OPENCODE_TIMEOUT=600
-export GANDER_OPENCODE_WRITE_APPROVAL=allow
+export GANDER_OPENCODE_WRITE_APPROVAL=ask
 export GANDER_WEB_PORT=7863
 ```
 
@@ -131,7 +131,7 @@ URL 是 OpenAI 兼容 API 基址（vLLM、SGLang 或符合协议的云 API）。
 read -rsp 'API key: ' GANDER_OPENCODE_API_KEY; echo
 export GANDER_OPENCODE_API_KEY
 ```
-如果模型服务无认证，保持变量未设置即可。当前任务工作区、文件内容可能被送到你配置的外部模型服务；业务数据需经过授权。写审批建议业务验证开始时用 `ask`；`allow` 是现有验证默认，仅限隔离工作目录；不应把系统根目录、私密目录当作任务工作区。Web 无面向公网的认证保障，只在可信网络通过 SSH 或带 TLS/认证的网关访问。
+如果模型服务无认证，保持变量未设置即可。当前任务工作区、文件内容可能被送到你配置的外部模型服务；业务数据需经过授权。当前 main 的模板默认使用写审批 `ask`；旧 alpha 标签的模板仍为 `allow`，仅建议在可信隔离工作目录使用；不应把系统根目录、私密目录当作任务工作区。Web 无面向公网的认证保障，只在可信网络通过 SSH 或带 TLS/认证的网关访问。
 
 ## 5. 启动（三个进程，分别写日志）
 

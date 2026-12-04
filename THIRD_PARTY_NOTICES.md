@@ -1,6 +1,6 @@
 # Third-party source and attribution inventory
 
-Publication candidate — review original headers, assets and applicable notices before making this repository public. The top-level proposed Apache-2.0 license must be confirmed by the rights holder. Local modifications do not transfer authorship of upstream code.
+Public alpha attribution inventory — the outstanding review of original headers, assets, notices and authorization must be confirmed by the rights holder. If publication is not yet authorized, keep the repository private until review is complete. Local modifications do not transfer authorship of upstream code.
 
 | Source | Source revision | Use |
 |---|---|---|
